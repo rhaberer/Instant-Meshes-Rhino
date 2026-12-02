@@ -33,7 +33,7 @@ Quit Rhino, open Terminal in the folder containing the downloaded package, and r
 
 ~~~sh
 "/Applications/Rhino 8.app/Contents/Resources/bin/yak" install \
-  ./instant-meshes-rhino-1.0.0-rh8_32-mac.yak
+  ./instant-meshes-rhino-1.0.1-rh8_32-mac.yak
 ~~~
 
 Restart Rhino after installation. In Rhino's command line, use `_PackageManager` to open the package browser. The underscore selects the English command name on localized installations. McNeel documents `_-PackageManager _Search` for pre-filling the browser search, while the Terminal command above installs an archive directly. [Rhino 8 Mac Package Manager](https://docs.mcneel.com/rhino/8mac/help/en-us/commands/packagemanager.htm) · [Yak install reference](https://developer.rhino3d.com/guides/yak/yak-cli-reference/)
@@ -44,7 +44,7 @@ Quit Rhino and run the following in PowerShell from the folder containing the do
 
 ~~~powershell
 & "$env:ProgramFiles\Rhino 8\System\Yak.exe" install `
-  .\instant-meshes-rhino-1.0.0-rh8_32-win.yak
+  .\instant-meshes-rhino-1.0.1-rh8_32-win.yak
 ~~~
 
 Choose one target among edge length, faces, and vertices, or leave density on Auto. Edge length uses document units. Targets are approximate, especially when pure-quad output subdivides the mesh. Enter **-v 1000 -D -b -S 2** in Options to request 1,000 vertices, quad-dominant output, boundary alignment, and two smoothing passes. Recognized standalone-only switches produce warnings. The output carries geometry and normals. Input UVs, vertex colors, and custom attributes are outside the conversion. [Grasshopper options](docs/OPTIONS.md)
@@ -86,7 +86,7 @@ For a Grasshopper-only Yak package, stage the `.gha` beside `manifest.yml` and i
 bash packaging/build-yak.sh "$PWD/artifacts/dev-release" mac win
 ~~~
 
-Run `bash packaging/build-release.sh v1.0.0` to build both Yak packages, the standalone `.gha`, and the license notices into `artifacts/release/v1.0.0/`.
+Run `bash packaging/build-release.sh v1.0.1` to build both Yak packages, the standalone `.gha`, and the license notices into `artifacts/release/v1.0.1/`.
 
 See [parity and compatibility](docs/STATUS.md#reproduce) for commands to reproduce the native comparisons and [notices](NOTICE.md) for the original work and pinned revisions.
 
