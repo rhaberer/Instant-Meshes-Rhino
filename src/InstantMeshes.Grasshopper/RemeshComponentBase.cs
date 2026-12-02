@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
-using System.Runtime.CompilerServices;
+using Grasshopper;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
 using InstantMeshes.Core;
@@ -23,51 +23,9 @@ public abstract class RemeshComponentBase : GH_Component
     // Serialize solves across components while their memory budget is unqualified.
     private static readonly SemaphoreSlim SolverSlot = new(1);
 
-    private readonly Dictionary<int, Input> pendingInputs = [];
-    private Batch? activeBatch;
-
-    private sealed record Input(GeometrySnapshot Geometry, RemeshOptions Options, TimeSpan Conversion)
-    {
-        public bool Matches(Input other) => Options == other.Options && Geometry.HasSameGeometry(other.Geometry);
-    }
-
-    private sealed record Outcome(RemeshResult? Mesh, string? Error);
-
-    private sealed class Batch
-    {
-        public Stopwatch WallTime { get; } = Stopwatch.StartNew();
-        private readonly CancellationTokenSource cancellation = new();
-        private readonly object lifetime = new();
-        private bool disposed;
-
-        public Dictionary<int, Input> Inputs { get; }
-        public Dictionary<int, Outcome>? Results { get; set; }
-        public CancellationToken Token { get; }
-
-        public Batch(Dictionary<int, Input> inputs) =>
-            (Inputs, Token) = (inputs, cancellation.Token);
-
-        // Cancellation and disposal may arrive on different threads.
-        public void Cancel()
-        {
-            lock (lifetime)
-            {
-                if (!disposed)
-                {
-                    cancellation.Cancel();
-                }
-            }
-        }
-
-        public void Dispose()
-        {
-            lock (lifetime)
-            {
-                disposed = true;
-                cancellation.Dispose();
-            }
-        }
-    }
+    private sealed record CachedResult(GeometrySnapshot Geometry, RemeshOptions Options, RemeshResult Result);
+    private Dictionary<int, CachedResult> previousResults = [];
+    private Dictionary<int, CachedResult> currentResults = [];
 
     protected RemeshComponentBase(string name, string nickname, string description)
         : base(name, nickname, description, "Mesh", "IM")
@@ -89,8 +47,9 @@ public abstract class RemeshComponentBase : GH_Component
         <p>Connect a Rhino mesh with faces or a Rhino point cloud with at least three points and a
         consistently oriented normal per point. Mesh quads are triangulated before solving.
         The output mesh has recomputed normals. UVs, vertex colors, and custom attributes are omitted.</p>
-        <p>The solve runs in the background. Status shows <em>Remeshing…</em> while work is pending.
-        When the result is ready, Grasshopper updates Mesh, Vertices, Faces, and Status.
+        <p>Grasshopper waits for the finished mesh before running downstream components.
+        During a long solve the component displays <em>Remeshing…</em>. Press Escape to cancel.
+        Mesh, Vertices, Faces, and Status update together on success.
         Check the component's runtime messages for warnings or errors.</p>
         """;
 
@@ -120,11 +79,15 @@ public abstract class RemeshComponentBase : GH_Component
         parameters.AddIntegerParameter("Vertices", "V", "Actual vertex count", GH_ParamAccess.item);
         parameters.AddIntegerParameter("Faces", "F", "Actual face count", GH_ParamAccess.item);
         parameters.AddTextParameter("Status", "S",
-            "Shows Remeshing… while work is pending, then the resolved edge length and timings or an error message.",
+            "Resolved edge length and timings for the finished mesh, or a diagnostic if remeshing failed.",
             GH_ParamAccess.item);
     }
 
-    protected override void BeforeSolveInstance() => pendingInputs.Clear();
+    protected override void BeforeSolveInstance()
+    {
+        (previousResults, currentResults) = (currentResults, previousResults);
+        currentResults.Clear();
+    }
 
     protected override void SolveInstance(IGH_DataAccess data)
     {
@@ -136,169 +99,104 @@ public abstract class RemeshComponentBase : GH_Component
 
         try
         {
-            var conversionTimer = Stopwatch.StartNew();
+            var timer = Stopwatch.StartNew();
             GeometrySnapshot snapshot = geometry.ScriptVariable() switch
             {
                 Mesh mesh => MeshAdapter.Snapshot(mesh),
                 PointCloud cloud => MeshAdapter.Snapshot(cloud),
                 _ => throw new ArgumentException("Connect a mesh or an oriented point cloud.")
             };
-            var item = new Input(snapshot, ReadOptions(data), conversionTimer.Elapsed);
-            int index = data.Iteration;
-            pendingInputs[index] = item;
-            if (activeBatch?.Results is not { } completedResults ||
-                !activeBatch.Inputs.TryGetValue(index, out Input? previous) || !item.Matches(previous))
-            {
-                data.SetData(3, "Remeshing…");
-                return;
-            }
-            if (!completedResults.TryGetValue(index, out Outcome? outcome))
-            {
-                return;
-            }
+            RemeshOptions options = ReadOptions(data);
+            TimeSpan inputTime = timer.Elapsed;
+            bool cached = previousResults.Remove(data.Iteration, out CachedResult? previous) &&
+                previous.Options == options && previous.Geometry.HasSameGeometry(snapshot);
+            RemeshResult result = cached ? previous!.Result : Solve(snapshot, options);
+            TimeSpan outputStart = timer.Elapsed;
+            Mesh output = MeshAdapter.ToMesh(result, snapshot.Origin);
+            TimeSpan total = timer.Elapsed;
 
-            if (outcome.Error is { } error)
-            {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, error);
-                data.SetData(3, error);
-                return;
-            }
-
-            RemeshResult result = outcome.Mesh!;
-            conversionTimer.Restart();
-            data.SetData(0, MeshAdapter.ToMesh(result, snapshot.Origin));
-            TimeSpan outputTime = conversionTimer.Elapsed;
+            currentResults[data.Iteration] = new(snapshot, options, result);
+            data.SetData(0, output);
             data.SetData(1, result.VertexCount);
             data.SetData(2, result.FaceCount);
-            data.SetData(3, FormattableString.Invariant(FormattableStringFactory.Create(
-                "Complete · edge length {0:G6} · input {1:F1} ms · solve {2:F1} ms · output {3:F1} ms · total {4:F1} ms",
-                result.Diagnostics.EdgeLength,
-                previous.Conversion.TotalMilliseconds,
-                result.Diagnostics.Elapsed.TotalMilliseconds,
-                outputTime.TotalMilliseconds,
-                (activeBatch.WallTime.Elapsed + previous.Conversion + outputTime).TotalMilliseconds)));
+            double solveMilliseconds = cached ? 0 : result.Diagnostics.Elapsed.TotalMilliseconds;
+            data.SetData(3, FormattableString.Invariant(
+                $"Complete · edge length {result.Diagnostics.EdgeLength:G6} · input {inputTime.TotalMilliseconds:F1} ms · solve {solveMilliseconds:F1} ms · output {(total - outputStart).TotalMilliseconds:F1} ms · total {total.TotalMilliseconds:F1} ms"));
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
+        catch (OperationCanceledException)
+        {
+            const string message = "Remeshing cancelled.";
+            AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, message);
+            data.SetData(3, message);
+            data.AbortComponentSolution();
+        }
+        catch (Exception ex)
         {
             AddRuntimeMessage(GH_RuntimeMessageLevel.Error, ex.Message);
             data.SetData(3, ex.Message);
         }
     }
 
-    protected override void AfterSolveInstance()
-    {
-        if (activeBatch is not null && activeBatch.Inputs.Count == pendingInputs.Count &&
-            pendingInputs.All(item => activeBatch.Inputs.TryGetValue(item.Key, out Input? previous) && item.Value.Matches(previous)))
-        {
-            pendingInputs.Clear();
-            return;
-        }
-        // A changed input supersedes the previous batch. Its completion must not publish.
-        Cancel();
-        GH_Document? document = OnPingDocument();
-        if (pendingInputs.Count > 0 && document is not null)
-        {
-            var batch = new Batch(new(pendingInputs));
-            activeBatch = batch;
-            _ = Run(document, batch);
-        }
-        pendingInputs.Clear();
-    }
-
     public override void RemovedFromDocument(GH_Document document)
     {
-        Cancel();
+        previousResults.Clear();
+        currentResults.Clear();
         base.RemovedFromDocument(document);
     }
 
-    public override void DocumentContextChanged(GH_Document document, GH_DocumentContext context)
+    private RemeshResult Solve(GeometrySnapshot snapshot, RemeshOptions options)
     {
-        if (context is GH_DocumentContext.Close or GH_DocumentContext.Unloaded)
+        GH_Document? document = OnPingDocument();
+        bool interactive = Instances.ActiveCanvas is not null;
+        using var cancellation = new CancellationTokenSource();
+        CancellationToken token = cancellation.Token;
+        using var worker = Task.Run(() =>
         {
-            Cancel();
-        }
-
-        base.DocumentContextChanged(document, context);
-    }
-
-    private void Cancel()
-    {
-        activeBatch?.Cancel();
-        activeBatch = null;
-    }
-
-    private async Task Run(GH_Document document, Batch batch)
-    {
-        var outcomes = new Dictionary<int, Outcome>(batch.Inputs.Count);
-        CancellationToken cancellation = batch.Token;
-        try
-        {
-            await SolverSlot.WaitAsync(cancellation).ConfigureAwait(false);
+            SolverSlot.Wait(token);
             try
             {
-                await Task.Run(() =>
-                {
-                    foreach ((int index, Input input) in batch.Inputs)
-                    {
-                        cancellation.ThrowIfCancellationRequested();
-                        try
-                        {
-                            outcomes[index] = new(input.Geometry.Solve(input.Options, cancellation), null);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            outcomes[index] = new(null, ex.Message);
-                        }
-                    }
-                }, cancellation).ConfigureAwait(false);
+                return snapshot.Solve(options, token);
             }
             finally
             {
                 SolverSlot.Release();
             }
+        });
 
-            if (!cancellation.IsCancellationRequested && !RhinoApp.IsClosing)
+        // Stay inside this solution. Pumping UI events here could start a nested solution.
+        WaitHandle finished = ((IAsyncResult)worker).AsyncWaitHandle;
+        try
+        {
+            while (!finished.WaitOne(100))
             {
-                // Grasshopper state and solution scheduling belong to the UI thread.
-                RhinoApp.InvokeOnUiThread((Action)(() =>
+                if (interactive && Message != "Remeshing…")
                 {
-                    // Ignore results from a superseded batch or a detached component.
-                    if (activeBatch != batch || OnPingDocument() != document)
-                    {
-                        return;
-                    }
-
-                    batch.WallTime.Stop();
-                    batch.Results = outcomes;
-                    if (document.SolutionDepth == 0)
-                    {
-                        ExpireSolution(false);
-                        document.ScheduleSolution(1);
-                    }
-                    else
-                    {
-                        document.ScheduleSolution(1, _ =>
-                        {
-                            if (activeBatch == batch && OnPingDocument() == document)
-                            {
-                                ExpireSolution(false);
-                            }
-                        });
-                    }
-                }));
+                    Message = "Remeshing…";
+                    OnDisplayExpired(true);
+                }
+                if (document?.AbortRequested == true || RhinoApp.IsClosing ||
+                    document?.Context is GH_DocumentContext.Close or GH_DocumentContext.Unloaded ||
+                    OnPingDocument() != document || (interactive && GH_Document.IsEscapeKeyDown()))
+                {
+                    document?.RequestAbortSolution();
+                    throw new OperationCanceledException();
+                }
             }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex) when (RhinoApp.IsClosing)
-        {
-            System.Diagnostics.Trace.WriteLine(ex);
         }
         finally
         {
-            batch.Dispose();
+            if (!worker.IsCompleted)
+            {
+                cancellation.Cancel();
+                finished.WaitOne();
+            }
         }
+        return worker.GetAwaiter().GetResult();
     }
 
+    protected override void AfterSolveInstance()
+    {
+        previousResults.Clear();
+        Message = string.Empty;
+    }
 }
