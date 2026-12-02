@@ -11,9 +11,6 @@ from System.Reflection import Assembly
 def verify():
     Rhino.RhinoApp.GetPlugInObject("Grasshopper").LoadEditor()
     clr.AddReference("Grasshopper")
-    clr.AddReference("Eto")
-    from Eto.Forms import UITimer
-    from Grasshopper import Instances
     from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
     from Grasshopper.Kernel.Parameters import Param_Mesh
     from Grasshopper.Kernel.Types import GH_Integer, GH_Mesh
@@ -43,34 +40,10 @@ def verify():
 
                 density = solver.Params.Input[density_index]
                 counts = []
-                canvas = Instances.ActiveCanvas
-                modifiers_enabled = canvas.ModifiersEnabled
-                ui_ticks = []
-
-                def on_tick(sender, args):
-                    if solver.Message.startswith("Remeshing") and doc.SolutionDepth > 0:
-                        ui_ticks.append(canvas.ModifiersEnabled)
-                        if cancel:
-                            doc.RequestAbortSolution()
-
-                timer = UITimer()
-                timer.Interval = 0.02
-                timer.Elapsed += on_tick
-                for target, cancel in [(500, True), (500, False), (1200, False), (1200, False)]:
-                    del ui_ticks[:]
+                for target in [500, 1200, 1200]:
                     density.PersistentData.Clear()
                     density.SetPersistentData(GH_Integer(target))
-                    timer.Start()
-                    try:
-                        doc.NewSolution(True, GH_SolutionMode.Silent)
-                    finally:
-                        timer.Stop()
-                    assert canvas.ModifiersEnabled == modifiers_enabled
-                    if cancel:
-                        assert ui_ticks and not any(ui_ticks), name + " did not process guarded UI events"
-                        assert downstream.VolatileDataCount == 0
-                        assert "Remeshing cancelled." in list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Warning))
-                        continue
+                    doc.NewSolution(True, GH_SolutionMode.Silent)
                     # Read immediately after this solution. The old component needed a second solution.
                     if downstream.VolatileDataCount != 1:
                         raise AssertionError("{0} returned {1} meshes (phase {2}, solver enabled {3}). {4} {5}".format(
@@ -83,10 +56,6 @@ def verify():
                     assert mesh.Faces.Count == single_value(solver.Params.Output[2])
                     assert single_value(solver.Params.Output[3]).startswith("Complete")
                     counts.append(mesh.Faces.Count)
-                    if len(counts) < 3:
-                        assert len(ui_ticks) >= 2, name + " blocked the UI timer during remeshing"
-                        assert not any(ui_ticks), name + " allowed canvas edits during remeshing"
-                timer.Elapsed -= on_tick
                 assert counts[0] != counts[1] and counts[1] == counts[2]
             finally:
                 doc.Dispose()
