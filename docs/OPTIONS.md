@@ -6,7 +6,7 @@
 
 1. Connect a Rhino mesh with faces or a Rhino point cloud with at least three points and one consistently oriented normal per point to **Geometry**. For a scripted input, pass a RhinoCommon `Rhino.Geometry.PointCloud` with normals through a generic output. Mesh quads are split into triangles before solving.
 2. For the compact component, put the flags in a Panel wired to **Options**. For the typed component, connect numbers and toggles to the corresponding inputs. Leave density inputs empty to use Auto.
-3. Preview or bake **Mesh**. Use **Vertices** and **Faces** to check the actual counts. The component shows **Remeshing…** during a long solve. Connected components run once the mesh and counts are ready. **Status** reports the resolved edge length and timings. Review component runtime messages for invalid inputs or ignored flags. The output normals are recomputed and input UVs, vertex colors, and custom attributes are omitted.
+3. Preview or bake **Mesh**. Use **Vertices** and **Faces** to check the actual counts. While the component shows **Remeshing…**, you can pan or zoom the canvas, or press Escape to cancel. Canvas editing resumes when the solve ends. Connected components receive the finished mesh and counts in the same solution. **Status** reports the resolved edge length and timings. Review component runtime messages for invalid inputs or ignored flags. The output normals are recomputed and input UVs, vertex colors, and custom attributes are omitted.
 
 | Options text | Result |
 | --- | --- |

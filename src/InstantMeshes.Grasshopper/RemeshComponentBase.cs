@@ -48,7 +48,8 @@ public abstract class RemeshComponentBase : GH_Component
         consistently oriented normal per point. Mesh quads are triangulated before solving.
         The output mesh has recomputed normals. UVs, vertex colors, and custom attributes are omitted.</p>
         <p>Grasshopper waits for the finished mesh before running downstream components.
-        During a long solve the component displays <em>Remeshing…</em>. Press Escape to cancel.
+        During a long solve you can pan or zoom the canvas, or press Escape to cancel.
+        Editing resumes when remeshing finishes.
         Mesh, Vertices, Faces, and Status update together on success.
         Check the component's runtime messages for warnings or errors.</p>
         """;
@@ -147,7 +148,7 @@ public abstract class RemeshComponentBase : GH_Component
     private RemeshResult Solve(GeometrySnapshot snapshot, RemeshOptions options)
     {
         GH_Document? document = OnPingDocument();
-        bool interactive = Instances.ActiveCanvas is not null;
+        var canvas = RhinoApp.IsRunningHeadless || RhinoApp.InvokeRequired ? null : Instances.ActiveCanvas;
         using var cancellation = new CancellationTokenSource();
         CancellationToken token = cancellation.Token;
         using var worker = Task.Run(() =>
@@ -163,25 +164,44 @@ public abstract class RemeshComponentBase : GH_Component
             }
         });
 
-        // Stay inside this solution. Pumping UI events here could start a nested solution.
         WaitHandle finished = ((IAsyncResult)worker).AsyncWaitHandle;
+        int waitMilliseconds = canvas is null ? 100 : 15;
+        if (finished.WaitOne(waitMilliseconds))
+        {
+            return worker.GetAwaiter().GetResult();
+        }
+
+        // Keep the solution on the stack for downstream consumers. Grasshopper's
+        // navigation-only canvas mode allows pan and zoom while the UI processes events.
+        bool restoreModifiers = canvas?.ModifiersEnabled == true;
         try
         {
-            while (!finished.WaitOne(100))
+            if (restoreModifiers)
             {
-                if (interactive && Message != "Remeshing…")
+                canvas!.ModifiersEnabled = false;
+            }
+            if (canvas is not null)
+            {
+                Message = "Remeshing…";
+                OnDisplayExpired(true);
+            }
+            do
+            {
+                if (canvas is not null && !RhinoApp.IsClosing)
                 {
-                    Message = "Remeshing…";
-                    OnDisplayExpired(true);
+                    RhinoApp.Wait();
                 }
-                if (document?.AbortRequested == true || RhinoApp.IsClosing ||
+                if (!token.IsCancellationRequested && (document?.AbortRequested == true || RhinoApp.IsClosing ||
                     document?.Context is GH_DocumentContext.Close or GH_DocumentContext.Unloaded ||
-                    OnPingDocument() != document || (interactive && GH_Document.IsEscapeKeyDown()))
+                    OnPingDocument() != document || (canvas is not null && GH_Document.IsEscapeKeyDown())))
                 {
+                    cancellation.Cancel();
                     document?.RequestAbortSolution();
-                    throw new OperationCanceledException();
                 }
             }
+            while (!finished.WaitOne(waitMilliseconds));
+            token.ThrowIfCancellationRequested();
+            return worker.GetAwaiter().GetResult();
         }
         finally
         {
@@ -190,8 +210,11 @@ public abstract class RemeshComponentBase : GH_Component
                 cancellation.Cancel();
                 finished.WaitOne();
             }
+            if (restoreModifiers && !RhinoApp.IsClosing)
+            {
+                canvas!.ModifiersEnabled = true;
+            }
         }
-        return worker.GetAwaiter().GetResult();
     }
 
     protected override void AfterSolveInstance()
