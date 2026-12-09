@@ -6,7 +6,7 @@
 
 1. Connect a Rhino mesh with faces or a Rhino point cloud with at least three points and one consistently oriented normal per point to **Geometry**. For a scripted input, pass a RhinoCommon `Rhino.Geometry.PointCloud` with normals through a generic output. Mesh quads are split into triangles before solving.
 2. For the compact component, put the flags in a Panel wired to **Options**. For the typed component, connect numbers and toggles to the corresponding inputs. Leave density inputs empty to use Auto.
-3. Preview or bake **Mesh**. Use **Vertices** and **Faces** to check the actual counts. The component shows **Remeshing…** during a long solve. Connected components run once the mesh and counts are ready. **Status** reports the resolved edge length and timings. Review component runtime messages for invalid inputs or ignored flags. The output normals are recomputed and input UVs, vertex colors, and custom attributes are omitted.
+3. Preview or bake **Mesh**. Use **Vertices** and **Faces** to check the actual counts. On the active Grasshopper canvas, **Status** shows **Remeshing…** while the solver runs in the background. You can edit the definition during the solve. Changing an input replaces the pending work. Escape cancels it. When the result is ready, Grasshopper automatically runs a follow-up solution and sends the mesh and counts downstream together. **Status** reports the resolved edge length and timings. Review component runtime messages for invalid inputs or ignored flags. The output normals are recomputed and input UVs, vertex colors, and custom attributes are omitted.
 
 | Options text | Result |
 | --- | --- |
