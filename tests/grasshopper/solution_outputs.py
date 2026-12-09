@@ -173,37 +173,57 @@ def guide_cases(plugin, root, canvas, previous_document, report):
     clr.AddReference("GH_IO")
     from GH_IO.Serialization import GH_Archive
     from Grasshopper import Instances
-    from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
+    from Grasshopper.Kernel import GH_Document, GH_Exposure, GH_RuntimeMessageLevel, GH_SolutionMode
     from Grasshopper.Kernel.Parameters import Param_Mesh
-    from Grasshopper.Kernel.Types import GH_Curve, GH_Mesh, GH_Number
+    from Grasshopper.Kernel.Types import GH_Curve, GH_Integer, GH_Mesh, GH_Number
     from Rhino.Geometry import Arc, ArcCurve, LineCurve, Point3d
 
     solver_type = plugin.GetType("InstantMeshes.GrasshopperHost.TypedRemeshComponent", True)
+    legacy_type = plugin.GetType("InstantMeshes.GrasshopperHost.LegacyTypedRemeshComponent", True)
+    legacy = System.Activator.CreateInstance(legacy_type)
     solver = System.Activator.CreateInstance(solver_type)
+    assert legacy.Obsolete and legacy.Exposure == GH_Exposure.hidden
+    assert not solver.Obsolete and solver.ComponentGuid != legacy.ComponentGuid
     archive = GH_Archive()
     assert archive.ReadFromFile(os.path.join(root, "examples", "Instant Meshes - Typed.gh"))
     objects = archive.GetRootNode.FindChunk("Definition").FindChunk("DefinitionObjects")
     saved = next(chunk for chunk in objects.Chunks
-                 if chunk.Name == "Object" and chunk.GetGuid("GUID") == solver.ComponentGuid)
-    assert solver.Read(saved.FindChunk("Container"))
+                 if chunk.Name == "Object" and chunk.GetGuid("GUID") == legacy.ComponentGuid)
+    assert legacy.Read(saved.FindChunk("Container"))
     assert archive.MessageCount(False, True, True) == 0
+    assert legacy.Params.Input.Count == 15 and legacy.Params.Output.Count == 4
     assert [param.Name for param in list(solver.Params.Input)[-3:]] == [
         "Orientation Guides", "Edge Path Guides", "Guide Strength"]
-    report("Typed example component restored with optional guides")
+    report("Typed example loaded with the original input layout and OLD status")
 
-    # Use a fresh component to exercise the ports through their normal data access.
-    solver = System.Activator.CreateInstance(solver_type)
-    orientation, edge_path, strength = list(solver.Params.Input)[-3:]
     doc = GH_Document()
     grid = Mesh.CreateFromPlane(Plane.WorldXY, Interval(0, 100), Interval(0, 100), 60, 60)
     try:
-        solver.Params.Input[0].SetPersistentData(GH_Mesh(grid))
-        solver.Params.Input[1].SetPersistentData(GH_Number(5.0))
+        legacy = System.Activator.CreateInstance(legacy_type)
+        source = Param_Mesh()
+        source.SetPersistentData(GH_Mesh(grid))
+        legacy.Params.Input[0].AddSource(source)
+        legacy.Params.Input[1].SetPersistentData(GH_Number(5.0))
+        legacy.Params.Input[13].PersistentData.Clear()
+        legacy.Params.Input[13].SetPersistentData(GH_Integer(1))
         downstream = Param_Mesh()
-        downstream.AddSource(solver.Params.Output[0])
-        doc.AddObject(solver, False)
-        doc.AddObject(downstream, False)
+        downstream.AddSource(legacy.Params.Output[0])
+        for obj in [source, legacy, downstream]:
+            doc.AddObject(obj, False)
         doc.Enabled = True
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        legacy_crc = single_value(downstream).DataCRC(0)
+        upgrader = System.Activator.CreateInstance(plugin.GetType("InstantMeshes.GrasshopperHost.TypedRemeshUpgrade", True))
+        solver = upgrader.Upgrade(legacy, doc)
+        assert solver is not None and solver.ComponentGuid == upgrader.UpgradeTo
+        assert solver.Params.Input.Count == 18
+        assert solver.Params.Input[0].Sources[0] == source
+        assert downstream.Sources[0] == solver.Params.Output[0]
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        assert single_value(solver.Params.Input[13]) == 1
+        assert single_value(downstream).DataCRC(0) == legacy_crc
+        report("Manual upgrade kept input and output wires, saved settings, and unguided geometry")
+        orientation, edge_path, strength = list(solver.Params.Input)[-3:]
 
         start, end = Point3d(15, 35, 2), Point3d(85, 60, 2)
         guide = GH_Curve(LineCurve(start, end))
@@ -229,6 +249,15 @@ def guide_cases(plugin, root, canvas, previous_document, report):
         assert updated.ExtractObject(restored, "Component")
         assert list(restored.Params.Input)[-2].PersistentDataCount == 1
         assert list(restored.Params.Input)[-1].PersistentDataCount == 1
+        assert updated.MessageCount(False, True, True) == 0
+
+        # A development build saved the 18-port layout under the legacy ID.
+        draft = updated.GetRootNode.FindChunk("Component")
+        draft.SetBoolean("GuideInputs", True)
+        restored_legacy = System.Activator.CreateInstance(legacy_type)
+        assert restored_legacy.Read(draft)
+        assert restored_legacy.Params.Input.Count == 18
+        assert list(restored_legacy.Params.Input)[-2].PersistentDataCount == 1
         assert updated.MessageCount(False, True, True) == 0
 
         Instances.DocumentServer.AddDocument(doc)

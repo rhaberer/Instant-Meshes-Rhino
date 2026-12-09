@@ -1,5 +1,7 @@
 using GH_IO.Serialization;
 using Grasshopper.Kernel;
+using Grasshopper.Kernel.Parameters;
+using Grasshopper.Kernel.Types;
 using InstantMeshes.Core;
 using InstantMeshes.RhinoGeometry;
 using Rhino;
@@ -7,19 +9,16 @@ using Rhino.Geometry;
 
 namespace InstantMeshes.GrasshopperHost;
 
-public sealed class TypedRemeshComponent : RemeshComponentBase
+public abstract class TypedRemeshComponentBase : RemeshComponentBase
 {
     private const int OrientationGuidesIndex = 15;
     private const int EdgePathGuidesIndex = 16;
     private const int GuideStrengthIndex = 17;
-    private const string GuideInputsSaved = "GuideInputs";
 
-    public TypedRemeshComponent()
+    private protected TypedRemeshComponentBase()
         : base("Instant Meshes (Typed)", "IM Remesh Typed", "Remesh with separate Grasshopper inputs for each solver setting.")
     {
     }
-
-    public override Guid ComponentGuid => new("b96819cc-ca44-4cf2-b043-30d8b232f247");
 
     protected override string HelpDescription => base.HelpDescription + """
         <h3>Density and face type</h3>
@@ -32,12 +31,7 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
         geometry types and also reprojects mesh results onto the input surface. Point Neighbors
         controls the neighborhood size used for point clouds. Worker Limit shares the available
         workers across the batch and within each solve. Results are deterministic at every limit.</p>
-        <h3>Guide curves</h3>
-        <p>Connect contours or other curves on or near the input mesh. Orientation Guides steer
-        edge direction. Edge Path Guides also pull a row of edges toward the curve. You can use
-        both inputs in one solve. Guide Strength ranges from 0 to 1 and defaults to 1. The result
-        follows guides approximately, depending on edge length and nearby constraints.</p>
-        """ + HelpSources;
+        """;
 
     protected override void RegisterSettings(GH_InputParamManager parameters)
     {
@@ -69,49 +63,57 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
             GH_ParamAccess.item, RemeshOptions.DefaultWorkerLimit);
         parameters.AddBooleanParameter("Deterministic", "DT", "The managed solver uses deterministic execution.",
             GH_ParamAccess.item, true);
-        parameters[parameters.AddCurveParameter("Orientation Guides", "OG", "Curves that steer mesh edge directions.",
-            GH_ParamAccess.list)].Optional = true;
-        parameters[parameters.AddCurveParameter("Edge Path Guides", "EP", "Curves that steer edge directions and attract a row of edges.",
-            GH_ParamAccess.list)].Optional = true;
-        parameters[parameters.AddNumberParameter("Guide Strength", "GS", "Influence of the guide curves from 0 (off) to 1 (full). Default 1.",
-            GH_ParamAccess.item, 1)].Optional = true;
     }
 
-    public override bool Write(GH_IWriter writer)
-    {
-        writer.SetBoolean(GuideInputsSaved, true);
-        return base.Write(writer);
-    }
+    private protected bool HasGuideInputs => Params.Input.Count > OrientationGuidesIndex;
 
-    public override bool Read(GH_IReader reader)
+    private protected static IGH_Param[] CreateGuideInputs()
     {
-        if (reader.ItemExists(GuideInputsSaved))
+        var strength = new Param_Number
         {
-            return base.Read(reader);
-        }
-
-        // Old definitions serialize only the original inputs. Read that layout before adding the optional inputs.
-        IGH_Param[] added = Params.Input.Skip(OrientationGuidesIndex).ToArray();
-        foreach (IGH_Param parameter in added)
-        {
-            Params.UnregisterInputParameter(parameter, false);
-        }
-        try
-        {
-            return base.Read(reader);
-        }
-        finally
-        {
-            foreach (IGH_Param parameter in added)
+            Name = "Guide Strength", NickName = "GS",
+            Description = "Influence of the guide curves from 0 (off) to 1 (full). Default 1.",
+            Access = GH_ParamAccess.item, Optional = true
+        };
+        strength.SetPersistentData(new GH_Number(1));
+        return
+        [
+            new Param_Curve
             {
-                Params.RegisterInputParam(parameter);
-            }
-            Params.OnParametersChanged();
+                Name = "Orientation Guides", NickName = "OG", Description = "Curves that steer mesh edge directions.",
+                Access = GH_ParamAccess.list, Optional = true
+            },
+            new Param_Curve
+            {
+                Name = "Edge Path Guides", NickName = "EP",
+                Description = "Curves that steer edge directions and attract a row of edges.",
+                Access = GH_ParamAccess.list, Optional = true
+            },
+            strength
+        ];
+    }
+
+    internal void EnsureGuideInputs()
+    {
+        if (HasGuideInputs)
+        {
+            return;
         }
+
+        foreach (IGH_Param parameter in CreateGuideInputs())
+        {
+            Params.RegisterInputParam(parameter);
+        }
+        Params.OnParametersChanged();
     }
 
     private protected override GeometrySnapshot ReadGuides(IGH_DataAccess data, GeometrySnapshot snapshot)
     {
+        if (!HasGuideInputs)
+        {
+            return snapshot;
+        }
+
         List<Curve> orientation = [], edgePaths = [];
         data.GetDataList(OrientationGuidesIndex, orientation);
         data.GetDataList(EdgePathGuidesIndex, edgePaths);
@@ -195,5 +197,88 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
             WorkerLimit = workers,
             StableTopology = stable
         };
+    }
+}
+
+public sealed class TypedRemeshComponent : TypedRemeshComponentBase
+{
+    internal static readonly Guid Id = new("ea19df94-7407-4318-8a46-86ce7266600d");
+
+    public override Guid ComponentGuid => Id;
+
+    protected override string HelpDescription => base.HelpDescription + """
+        <h3>Guide curves</h3>
+        <p>Connect contours or other curves on or near the input mesh. Orientation Guides steer
+        edge direction. Edge Path Guides also pull a row of edges toward the curve. You can use
+        both inputs in one solve. Guide Strength ranges from 0 to 1 and defaults to 1. The result
+        follows guides approximately, depending on edge length and nearby constraints.</p>
+        """ + HelpSources;
+
+    protected override void RegisterSettings(GH_InputParamManager parameters)
+    {
+        base.RegisterSettings(parameters);
+        foreach (IGH_Param parameter in CreateGuideInputs())
+        {
+            parameters.AddParameter(parameter);
+        }
+    }
+}
+
+[Obsolete("Use the current Instant Meshes (Typed) component.")]
+public sealed class LegacyTypedRemeshComponent : TypedRemeshComponentBase
+{
+    private const string GuideInputsSaved = "GuideInputs";
+
+    public override Guid ComponentGuid => TypedRemeshUpgrade.LegacyId;
+    public override GH_Exposure Exposure => GH_Exposure.hidden;
+
+    protected override string HelpDescription => base.HelpDescription + """
+        <p>To replace this archived component, choose Solution → Upgrade Components in Grasshopper.</p>
+        """ + HelpSources;
+
+    public override bool Read(GH_IReader reader)
+    {
+        // Pre-release guide builds used this ID and marked archives containing the extra inputs.
+        if (reader.ItemExists(GuideInputsSaved))
+        {
+            EnsureGuideInputs();
+        }
+        return base.Read(reader);
+    }
+
+    public override bool Write(GH_IWriter writer)
+    {
+        if (HasGuideInputs)
+        {
+            writer.SetBoolean(GuideInputsSaved, true);
+        }
+        return base.Write(writer);
+    }
+}
+
+public sealed class TypedRemeshUpgrade : IGH_UpgradeObject
+{
+    internal static readonly Guid LegacyId = new("b96819cc-ca44-4cf2-b043-30d8b232f247");
+
+    public DateTime Version => new(2026, 12, 9);
+    public Guid UpgradeFrom => LegacyId;
+    public Guid UpgradeTo => TypedRemeshComponent.Id;
+
+    public IGH_DocumentObject? Upgrade(IGH_DocumentObject target, GH_Document document)
+    {
+        if (target is not IGH_Component old || old.ComponentGuid != LegacyId)
+        {
+            return null;
+        }
+
+        var replacement = new TypedRemeshComponent();
+        if (!GH_UpgradeUtil.SwapComponents(old, replacement))
+        {
+            return null;
+        }
+
+        // The swap moves the original ports and their data. Append any ports the archive lacked.
+        replacement.EnsureGuideInputs();
+        return replacement;
     }
 }
