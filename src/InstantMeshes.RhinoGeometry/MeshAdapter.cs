@@ -10,21 +10,41 @@ public sealed class GeometrySnapshot
     private readonly Vector3[] positions;
     private readonly int[]? triangles;
     private readonly Vector3[]? normals;
+    private readonly CurveGuideSet? guides;
 
-    internal GeometrySnapshot(Vector3[] positions, int[] triangles, Point3d origin) =>
-        (this.positions, this.triangles, Origin) = (positions, triangles, origin);
+    internal GeometrySnapshot(Vector3[] positions, int[] triangles, Point3d origin, CurveGuideSet? guides = null) =>
+        (this.positions, this.triangles, Origin, this.guides) = (positions, triangles, origin, guides);
 
     internal GeometrySnapshot(Vector3[] positions, Vector3[] normals, Point3d origin) =>
         (this.positions, this.normals, Origin) = (positions, normals, origin);
 
     public Point3d Origin { get; }
 
+    internal GeometrySnapshot WithGuides(IReadOnlyList<Curve> orientation, IReadOnlyList<Curve> edgePaths,
+        float strength, double tolerance, double angleTolerance)
+    {
+        if (triangles is null)
+        {
+            throw new ArgumentException("Guide curves require a mesh input.");
+        }
+
+        var curves = new CurveGuide[orientation.Count + edgePaths.Count];
+        for (int i = 0; i < curves.Length; i++)
+        {
+            bool edgePath = i >= orientation.Count;
+            Curve curve = edgePath ? edgePaths[i - orientation.Count] : orientation[i];
+            curves[i] = new(MeshAdapter.SnapshotCurve(curve, Origin, tolerance, angleTolerance, i), edgePath);
+        }
+        return new(positions, triangles, Origin, new CurveGuideSet(curves, strength));
+    }
+
     public RemeshResult Solve(RemeshOptions options, CancellationToken token) =>
-        triangles is not null ? Remesher.RemeshTriangles(positions, triangles, options, token) :
+        triangles is not null ? Remesher.RemeshTriangles(positions, triangles, guides, options, token) :
             Remesher.RemeshPoints(positions, normals, options, token);
 
     public bool HasSameGeometry(GeometrySnapshot other) =>
         Origin == other.Origin &&
+        (ReferenceEquals(guides, other.guides) || (guides is not null && other.guides is not null && guides.Matches(other.guides))) &&
         positions.AsSpan().SequenceEqual(other.positions) &&
         triangles.AsSpan().SequenceEqual(other.triangles) &&
         normals.AsSpan().SequenceEqual(other.normals);
@@ -106,6 +126,30 @@ public static class MeshAdapter
 
         Vector3d local = point - origin;
         return new((float)local.X, (float)local.Y, (float)local.Z);
+    }
+
+    internal static Vector3[] SnapshotCurve(Curve curve, Point3d origin, double tolerance, double angleTolerance, int index)
+    {
+        if (curve is null || !curve.IsValid)
+        {
+            throw new ArgumentException($"Guide curve {index + 1} is invalid.");
+        }
+
+        if (!curve.TryGetPolyline(out Polyline polyline))
+        {
+            using PolylineCurve? approximation = curve.ToPolyline(tolerance, angleTolerance, 0, 0);
+            if (approximation is null || !approximation.TryGetPolyline(out polyline))
+            {
+                throw new ArgumentException($"Guide curve {index + 1} could not be approximated as a polyline.");
+            }
+        }
+
+        var points = new Vector3[polyline.Count];
+        for (int i = 0; i < points.Length; i++)
+        {
+            points[i] = Local(polyline[i], origin);
+        }
+        return points;
     }
 
     public static Mesh ToMesh(RemeshResult result, Point3d origin)

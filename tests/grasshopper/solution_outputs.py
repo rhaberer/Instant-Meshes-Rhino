@@ -147,9 +147,119 @@ def cases(report):
                 if Instances.DocumentServer.Contains(doc):
                     Instances.DocumentServer.RemoveDocument(doc)
                 doc.Dispose()
+
+        for step in guide_cases(plugin, root, canvas, previous_document, report):
+            yield step
     finally:
         GH_Document.EnableSolutions = enabled
         grid.Dispose()
+
+
+def guide_cases(plugin, root, canvas, previous_document, report):
+    clr.AddReference("GH_IO")
+    from GH_IO.Serialization import GH_Archive
+    from Grasshopper import Instances
+    from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
+    from Grasshopper.Kernel.Parameters import Param_Mesh
+    from Grasshopper.Kernel.Types import GH_Curve, GH_Mesh, GH_Number
+    from Rhino.Geometry import Arc, ArcCurve, LineCurve, Point3d
+
+    solver_type = plugin.GetType("InstantMeshes.GrasshopperHost.TypedRemeshComponent", True)
+    solver = System.Activator.CreateInstance(solver_type)
+    archive = GH_Archive()
+    assert archive.ReadFromFile(os.path.join(root, "examples", "Instant Meshes - Typed.gh"))
+    objects = archive.GetRootNode.FindChunk("Definition").FindChunk("DefinitionObjects")
+    saved = next(chunk for chunk in objects.Chunks
+                 if chunk.Name == "Object" and chunk.GetGuid("GUID") == solver.ComponentGuid)
+    assert solver.Read(saved.FindChunk("Container"))
+    assert archive.MessageCount(False, True, True) == 0
+    assert [param.Name for param in list(solver.Params.Input)[-3:]] == [
+        "Orientation Guides", "Edge Path Guides", "Guide Strength"]
+    report("Typed example component restored with optional guides")
+
+    # Use a fresh component to exercise the ports through their normal data access.
+    solver = System.Activator.CreateInstance(solver_type)
+    orientation, edge_path, strength = list(solver.Params.Input)[-3:]
+    doc = GH_Document()
+    grid = Mesh.CreateFromPlane(Plane.WorldXY, Interval(0, 100), Interval(0, 100), 60, 60)
+    try:
+        solver.Params.Input[0].SetPersistentData(GH_Mesh(grid))
+        solver.Params.Input[1].SetPersistentData(GH_Number(5.0))
+        downstream = Param_Mesh()
+        downstream.AddSource(solver.Params.Output[0])
+        doc.AddObject(solver, False)
+        doc.AddObject(downstream, False)
+        doc.Enabled = True
+
+        start, end = Point3d(15, 35, 2), Point3d(85, 60, 2)
+        guide = GH_Curve(LineCurve(start, end))
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        free_alignment, _ = guide_quality(single_value(downstream), start, end)
+        orientation.SetPersistentData(guide)
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        alignment, orientation_distance = guide_quality(single_value(downstream), start, end)
+        assert alignment > 0.998 and alignment > free_alignment + 0.003
+
+        orientation.PersistentData.Clear()
+        edge_path.SetPersistentData(guide)
+        strength.PersistentData.Clear()
+        strength.SetPersistentData(GH_Number(1.0))
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        assert downstream.VolatileDataCount == 1, str(list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Error)))
+        _, edge_distance = guide_quality(single_value(downstream), start, end)
+        assert edge_distance < orientation_distance * 0.4
+
+        updated = GH_Archive()
+        assert updated.AppendObject(solver, "Component")
+        restored = System.Activator.CreateInstance(solver_type)
+        assert updated.ExtractObject(restored, "Component")
+        assert list(restored.Params.Input)[-2].PersistentDataCount == 1
+        assert list(restored.Params.Input)[-1].PersistentDataCount == 1
+        assert updated.MessageCount(False, True, True) == 0
+
+        Instances.DocumentServer.AddDocument(doc)
+        canvas.Document = doc
+        start.Y += 13
+        end.Y += 13
+        edge_path.PersistentData.Clear()
+        edge_path.SetPersistentData(GH_Curve(LineCurve(start, end)))
+        arc = Arc(Point3d(15, 9, 2), Point3d(50, 22, 2), Point3d(85, 33, 2))
+        orientation.SetPersistentData(GH_Curve(ArcCurve(arc)))
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        assert solver.Message.startswith("Remeshing"), str(list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Error)))
+        assert not any(downstream.VolatileData.AllData(True)), "Published a mesh from the previous guide"
+        deadline = time.time() + 30
+        while not any(downstream.VolatileData.AllData(True)):
+            assert time.time() < deadline, "The edited guide did not publish its background result"
+            yield
+        _, moved_distance = guide_quality(single_value(downstream), start, end)
+        assert moved_distance < 0.5
+        report("Both guide modes, guide archive data, and background guide edits passed")
+    finally:
+        if canvas.Document == doc:
+            canvas.Document = previous_document
+        if Instances.DocumentServer.Contains(doc):
+            Instances.DocumentServer.RemoveDocument(doc)
+        doc.Dispose()
+        grid.Dispose()
+
+
+def guide_quality(mesh, start, end):
+    from Rhino.Geometry import Point3d, Vector3d
+
+    assert mesh.IsValid
+    tangent = end - start
+    tangent.Unitize()
+    segments = [mesh.TopologyEdges.EdgeLine(i) for i in range(mesh.TopologyEdges.Count)]
+    edges = [(segment, abs(Vector3d.Multiply(segment.UnitTangent, tangent))) for segment in segments]
+    alignment, distance = 0.0, 0.0
+    for i in range(16):
+        t = 0.125 + 0.05 * i
+        point = Point3d(start.X + t * (end.X - start.X), start.Y + t * (end.Y - start.Y), 0)
+        nearby = [(segment.DistanceTo(point, True), dot) for segment, dot in edges]
+        alignment += max(dot for gap, dot in nearby if gap < 3.0)
+        distance += min(gap for gap, dot in nearby if dot >= 0.96)
+    return alignment / 16, distance / 16
 
 
 def single_value(parameter):
@@ -174,7 +284,7 @@ def verify(on_done=None, report=Rhino.RhinoApp.WriteLine):
         try:
             next(steps)
         except StopIteration:
-            message = "PASS: both components published matching downstream meshes in detached and interactive documents."
+            message = "PASS: component outputs, curve guidance, and guide archive compatibility."
         except Exception:
             message = traceback.format_exc()
         else:

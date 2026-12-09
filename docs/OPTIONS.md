@@ -14,6 +14,18 @@
 | `-s 0.5 -p 6 -S 0` | Triangles with a target edge length of 0.5 model units and zero smoothing passes. |
 | `-f 2000 -k 16` | About 2,000 faces, with up to 16 neighbors per sample for a point cloud. |
 
+## Guide the edge flow with contours
+
+In **Instant Meshes (Typed)**, connect a mesh to **Geometry** and curves on or near it to either optional guide input.
+
+| Input | Effect |
+| --- | --- |
+| Orientation Guides | Steers the direction of nearby edges along the curve tangents. The mesh rows can shift across the guide. |
+| Edge Path Guides | Also pulls a row of edges toward the curve. |
+| Guide Strength | Sets the influence of both guide inputs from 0 to 1. The default is 1. Use 0 to disable the guides. |
+
+Both curve inputs accept lists, and you can use them together. Flatten a curve tree if all its curves should guide the same mesh. To align edge rows with sections of a mesh, connect Rhino `Contour` curves to **Edge Path Guides**. The solver projects curve samples to the nearest triangles and remeshes the surface in one solve. Alignment is approximate and depends on target edge length, curve spacing, and nearby constraints. **Align Boundaries** takes priority at vertices on an open boundary. Guide curves apply to mesh input. [Original Instant Meshes brushes](https://igl.ethz.ch/projects/instant-meshes/instant-meshes-SA-2015-jakob-et-al-compressed.pdf#page=8)
+
 ## Flag reference
 
 | Typed input | Options flag | Meaning and default |

@@ -75,6 +75,7 @@ public abstract class RemeshComponentBase : GH_Component
 
     protected abstract void RegisterSettings(GH_InputParamManager parameters);
     protected abstract RemeshOptions ReadOptions(IGH_DataAccess data);
+    private protected virtual GeometrySnapshot ReadGuides(IGH_DataAccess data, GeometrySnapshot snapshot) => snapshot;
 
     protected override void RegisterOutputParams(GH_OutputParamManager parameters)
     {
@@ -115,6 +116,7 @@ public abstract class RemeshComponentBase : GH_Component
                 _ => throw new ArgumentException("Connect a mesh or an oriented point cloud.")
             };
             RemeshOptions options = ReadOptions(data);
+            snapshot = ReadGuides(data, snapshot);
             var input = new RemeshInput(snapshot, options, timer.Elapsed);
             int index = data.Iteration;
             bool cached = false;

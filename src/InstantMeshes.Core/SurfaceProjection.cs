@@ -106,6 +106,8 @@ internal static class SurfaceProjection
     }
 }
 
+internal readonly record struct TrianglePoint(int Triangle, Vector3 Point, Vector3 Barycentric);
+
 internal sealed class TriangleProjection
 {
     private readonly record struct Triangle(Vector3 Point, Vector3 A, Vector3 B,
@@ -222,6 +224,88 @@ internal sealed class TriangleProjection
                 return;
             }
         }
+    }
+
+    public TrianglePoint ClosestPoint(Vector3 point)
+    {
+        var result = new TrianglePoint(-1, default, default);
+        float closest = float.PositiveInfinity;
+        Find(0, 0);
+        return result;
+
+        void Find(int index, float lowerBound)
+        {
+            if (lowerBound > closest)
+            {
+                return;
+            }
+
+            Node node = nodes[index];
+            if (node.Right >= 0)
+            {
+                int left = index + 1, right = node.Right;
+                float leftDistance = BoxDistance(left), rightDistance = BoxDistance(right);
+                if (rightDistance < leftDistance)
+                {
+                    (left, right) = (right, left);
+                    (leftDistance, rightDistance) = (rightDistance, leftDistance);
+                }
+                Find(left, leftDistance);
+                Find(right, rightDistance);
+                return;
+            }
+
+            for (int i = node.First; i < node.End; i++)
+            {
+                Triangle triangle = triangles[i];
+                Vector3 normal = Vector3.Cross(triangle.A, triangle.B);
+                float areaSquared = Dot(normal, normal);
+                if (!(areaSquared > 0) || !float.IsFinite(areaSquared))
+                {
+                    continue;
+                }
+
+                Vector3 offset = point - triangle.Point;
+                Vector3 weights = ClosestBarycentric(offset, triangle.A, triangle.B, normal, areaSquared);
+                Vector3 projected = triangle.Point + triangle.A * weights.Y + triangle.B * weights.Z;
+                float distance = Vector3.DistanceSquared(point, projected);
+                if (distance < closest || (distance == closest && triangle.Index < result.Triangle))
+                {
+                    closest = distance;
+                    result = new(triangle.Index, projected, weights);
+                }
+            }
+        }
+
+        float BoxDistance(int index) => Vector3.DistanceSquared(point,
+            Vector3.Clamp(point, nodes[index].Minimum, nodes[index].Maximum));
+    }
+
+    private static Vector3 ClosestBarycentric(Vector3 offset, Vector3 ab, Vector3 ac,
+        Vector3 normal, float areaSquared)
+    {
+        float u = Dot(Vector3.Cross(offset, ac), normal) / areaSquared;
+        float v = Dot(Vector3.Cross(ab, offset), normal) / areaSquared;
+        if (u >= 0 && v >= 0 && u + v <= 1)
+        {
+            return new(1 - (u + v), u, v);
+        }
+
+        // The orthogonal projection is outside the triangle. Compare its three edges.
+        float alongAb = SegmentFraction(offset, ab);
+        float alongAc = SegmentFraction(offset, ac);
+        float alongBc = SegmentFraction(offset - ab, ac - ab);
+        float distanceAb = Vector3.DistanceSquared(offset, ab * alongAb);
+        float distanceAc = Vector3.DistanceSquared(offset, ac * alongAc);
+        float distanceBc = Vector3.DistanceSquared(offset, ab + (ac - ab) * alongBc);
+        if (distanceAb <= distanceAc && distanceAb <= distanceBc)
+        {
+            return new(1 - alongAb, alongAb, 0);
+        }
+        return distanceAc <= distanceBc ? new(1 - alongAc, 0, alongAc) : new(0, 1 - alongBc, alongBc);
+
+        static float SegmentFraction(Vector3 offset, Vector3 edge) =>
+            Math.Clamp(Dot(offset, edge) / Dot(edge, edge), 0, 1);
     }
 
     public float Intersect(Vector3 origin, Vector3 direction, float maximum)

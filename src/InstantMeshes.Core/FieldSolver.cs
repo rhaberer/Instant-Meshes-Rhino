@@ -13,14 +13,15 @@ internal enum FieldKind
     Position
 }
 
+internal readonly record struct FieldConstraint(Vector3 Direction, Vector3 Origin, float OrientationWeight, float PositionWeight);
+
 internal static class FieldSolver
 {
     private const int Iterations = 6;
-    private readonly record struct Constraint(Vector3 Direction, Vector3 Origin, bool Active);
     private readonly record struct PositionBasis(Vector3 Direction, Vector3 Bitangent, Vector3 CanonicalBitangent);
 
     public static (TimeSpan Orientation, TimeSpan Position) Solve(Hierarchy hierarchy, PreparedMesh? input, RemeshOptions options,
-        CancellationToken token, Action<FieldKind, int, int, Vector3[]>? observe = null)
+        CancellationToken token, Action<FieldKind, int, int, Vector3[]>? observe = null, CurveGuideSet? guides = null)
     {
         if (options.OrientationSymmetry is not (2 or 4 or 6))
         {
@@ -31,16 +32,15 @@ internal static class FieldSolver
         List<HierarchyLevel> levels = hierarchy.Levels;
         bool triangular = options.PositionSymmetry == 3;
         float scale = hierarchy.Scale, inverse = 1f / scale;
-        Constraint[][]? constraints = input is not null && options.AlignToBoundaries
-            ? BuildConstraints(levels, input, options.OrientationSymmetry, scale, inverse,
-                triangular, hierarchy.Stable, token)
+        FieldConstraint[][]? constraints = input is not null && (options.AlignToBoundaries || guides is not null)
+            ? BuildConstraints(levels, input, guides, options, scale, inverse, triangular, hierarchy.Stable, token)
             : null;
 
         // Solve coarse to fine, prolonging the result before visiting the next level.
         for (int depth = levels.Count - 1; depth >= 0; depth--)
         {
             HierarchyLevel level = levels[depth];
-            Constraint[]? local = constraints?[depth];
+            FieldConstraint[]? local = constraints?[depth];
             for (int iteration = 0; iteration < Iterations; iteration++)
             {
                 IterateOrientations(level, local, options, hierarchy.Stable, token);
@@ -82,7 +82,7 @@ internal static class FieldSolver
         for (int depth = levels.Count - 1; depth >= 0; depth--)
         {
             HierarchyLevel level = levels[depth];
-            Constraint[]? local = constraints?[depth];
+            FieldConstraint[]? local = constraints?[depth];
             for (int i = 0; i < level.Orientations.Length; i++)
             {
                 CheckCancellation(i, token);
@@ -111,7 +111,7 @@ internal static class FieldSolver
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void IterateOrientations(HierarchyLevel level, Constraint[]? constraints,
+    private static void IterateOrientations(HierarchyLevel level, FieldConstraint[]? constraints,
         RemeshOptions options, bool stable, CancellationToken token)
     {
         // Colors group nonadjacent vertices; phases and neighbor updates remain ordered.
@@ -137,11 +137,13 @@ internal static class FieldSolver
                     weight += link.Weight;
                 }
 
-                if (constraints is not null && constraints[i].Active)
+                if (constraints is not null && constraints[i].OrientationWeight > 0)
                 {
-                    (_, Vector3 b) = Orient(sum, n, constraints[i].Direction, n,
+                    FieldConstraint constraint = constraints[i];
+                    (Vector3 a, Vector3 b) = Orient(sum, n, constraint.Direction, n,
                         options.OrientationSymmetry, options.Extrinsic);
-                    sum = NormalizeDirection(b, n, stable);
+                    float blend = constraint.OrientationWeight;
+                    sum = NormalizeDirection(blend == 1 ? b : a * (1 - blend) + b * blend, n, stable);
                 }
                 if (weight > 0)
                 {
@@ -186,7 +188,7 @@ internal static class FieldSolver
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void IteratePositions(HierarchyLevel level, Constraint[]? constraints, PositionBasis[] basis,
+    private static void IteratePositions(HierarchyLevel level, FieldConstraint[]? constraints, PositionBasis[] basis,
         Vector3[] midpoints, float scale,
         float inverse, bool triangular, bool extrinsic, bool stable, CancellationToken token)
     {
@@ -228,12 +230,12 @@ internal static class FieldSolver
                     sum -= n * Dot(n, sum - p);
                 }
 
-                if (constraints is not null && constraints[i].Active)
+                if (constraints is not null && constraints[i].PositionWeight > 0)
                 {
-                    Constraint constraint = constraints[i];
+                    FieldConstraint constraint = constraints[i];
                     Vector3 d = constraint.Origin - sum;
                     d -= constraint.Direction * Dot(constraint.Direction, d);
-                    sum += d;
+                    sum += d * constraint.PositionWeight;
                     sum -= n * Dot(n, sum - p);
                 }
                 if (weight > 0)
@@ -271,12 +273,83 @@ internal static class FieldSolver
         }
     }
 
-    private static Constraint[][] BuildConstraints(List<HierarchyLevel> levels, PreparedMesh mesh,
-        int symmetry, float scale, float inverse, bool triangular, bool stable, CancellationToken token)
+    private static FieldConstraint[][] BuildConstraints(List<HierarchyLevel> levels, PreparedMesh mesh,
+        CurveGuideSet? guides, RemeshOptions options, float scale, float inverse,
+        bool triangular, bool stable, CancellationToken token)
     {
-        var all = new Constraint[levels.Count][];
-        var basis = new Constraint[mesh.Positions.Length];
+        var all = new FieldConstraint[levels.Count][];
+        var basis = new FieldConstraint[mesh.Positions.Length];
         all[0] = basis;
+        int symmetry = options.OrientationSymmetry;
+        if (guides is not null)
+        {
+            CurveGuideConstraints.Add(basis, mesh, guides, symmetry, scale, token);
+        }
+        if (options.AlignToBoundaries)
+        {
+            AddBoundaries(basis, mesh, token);
+        }
+
+        for (int depth = 1; depth < levels.Count; depth++)
+        {
+            HierarchyLevel fine = levels[depth - 1], coarse = levels[depth];
+            FieldConstraint[] previous = all[depth - 1], next = new FieldConstraint[coarse.Positions.Length];
+            all[depth] = next;
+            for (int i = 0; i < next.Length; i++)
+            {
+                CheckCancellation(i, token);
+                int a = fine.Children[2 * i], b = fine.Children[2 * i + 1];
+                FieldConstraint first = previous[a], second = b >= 0 ? previous[b] : default;
+                float orientationWeight = MathF.Max(first.OrientationWeight, second.OrientationWeight);
+                if (orientationWeight == 0)
+                {
+                    continue;
+                }
+
+                Vector3 q = first.OrientationWeight > 0 ? first.Direction : second.Direction;
+                if (first.OrientationWeight > 0 && second.OrientationWeight > 0)
+                {
+                    (Vector3 qa, Vector3 qb) = Orient(first.Direction, fine.Normals[a],
+                        second.Direction, fine.Normals[b], symmetry, true);
+                    q = qa * first.OrientationWeight + qb * second.OrientationWeight;
+                }
+
+                float positionWeight = MathF.Max(first.PositionWeight, second.PositionWeight);
+                Vector3 o = first.PositionWeight > 0 ? first.Origin : second.Origin;
+                if (first.PositionWeight > 0 && second.PositionWeight > 0)
+                {
+                    (Vector3 oa, Vector3 ob) = MatchExtrinsicPositions(
+                        new(fine.Positions[a], fine.Normals[a], first.Direction, first.Origin),
+                        new(fine.Positions[b], fine.Normals[b], second.Direction, second.Origin),
+                        scale, inverse, triangular, stable);
+                    o = (oa * first.PositionWeight + ob * second.PositionWeight) /
+                        (first.PositionWeight + second.PositionWeight);
+                }
+
+                Vector3 n = coarse.Normals[i];
+                if (q != Vector3.Zero)
+                {
+                    q -= n * Dot(n, q);
+                    if (Dot(q, q) > ReciprocalOverflow)
+                    {
+                        q = Unit(q);
+                    }
+                }
+                // The pinned implementation projects the origin using the constraint direction here.
+                if (o != Vector3.Zero)
+                {
+                    o -= n * Dot(n, q - coarse.Positions[i]);
+                }
+
+                next[i] = new(q, o, orientationWeight, positionWeight);
+            }
+        }
+        return all;
+    }
+
+    private static void AddBoundaries(FieldConstraint[] basis, PreparedMesh mesh, CancellationToken token)
+    {
+        // The open boundary itself takes priority over an overlapping guide.
         for (int edge = 0; edge < mesh.OppositeEdges.Length; edge++)
         {
             CheckCancellation(edge, token);
@@ -293,55 +366,8 @@ internal static class FieldSolver
             }
 
             Vector3 q = Unit(d);
-            basis[a] = new(q, mesh.Positions[a], true);
-            basis[b] = new(q, mesh.Positions[b], true);
+            basis[a] = new(q, mesh.Positions[a], 1, 1);
+            basis[b] = new(q, mesh.Positions[b], 1, 1);
         }
-
-        for (int depth = 1; depth < levels.Count; depth++)
-        {
-            HierarchyLevel fine = levels[depth - 1], coarse = levels[depth];
-            Constraint[] previous = all[depth - 1], next = new Constraint[coarse.Positions.Length];
-            all[depth] = next;
-            for (int i = 0; i < next.Length; i++)
-            {
-                CheckCancellation(i, token);
-                int a = fine.Children[2 * i], b = fine.Children[2 * i + 1];
-                Constraint first = previous[a], second = b >= 0 ? previous[b] : default;
-                if (!first.Active && !second.Active)
-                {
-                    continue;
-                }
-
-                Constraint merged = first.Active ? first : second;
-                if (first.Active && second.Active)
-                {
-                    (Vector3 qa, Vector3 qb) = Orient(first.Direction, fine.Normals[a],
-                        second.Direction, fine.Normals[b], symmetry, true);
-                    (Vector3 oa, Vector3 ob) = MatchExtrinsicPositions(
-                        new(fine.Positions[a], fine.Normals[a], first.Direction, first.Origin),
-                        new(fine.Positions[b], fine.Normals[b], second.Direction, second.Origin),
-                        scale, inverse, triangular, stable);
-                    merged = new(qa + qb, (oa + ob) / 2f, true);
-                }
-
-                Vector3 n = coarse.Normals[i], q = merged.Direction, o = merged.Origin;
-                if (q != Vector3.Zero)
-                {
-                    q -= n * Dot(n, q);
-                    if (Dot(q, q) > ReciprocalOverflow)
-                    {
-                        q = Unit(q);
-                    }
-                }
-                // The pinned implementation projects the origin using the constraint direction here.
-                if (o != Vector3.Zero)
-                {
-                    o -= n * Dot(n, q - coarse.Positions[i]);
-                }
-
-                next[i] = new(q, o, true);
-            }
-        }
-        return all;
     }
 }

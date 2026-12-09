@@ -31,6 +31,11 @@ public static class Remesher
 {
     public static RemeshResult RemeshTriangles(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices,
         RemeshOptions? options = null, CancellationToken cancellationToken = default,
+        IProgress<RemeshStage>? progress = null) =>
+        RemeshTriangles(positions, indices, null, options, cancellationToken, progress);
+
+    internal static RemeshResult RemeshTriangles(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices,
+        CurveGuideSet? guides, RemeshOptions? options, CancellationToken cancellationToken,
         IProgress<RemeshStage>? progress = null)
     {
         var watch = Stopwatch.StartNew();
@@ -52,7 +57,7 @@ public static class Remesher
         progress?.Report(RemeshStage.Hierarchy);
         Hierarchy hierarchy = Hierarchy.Build(mesh, density.Scale, stable, cancellationToken);
         return Finish(hierarchy, mesh, options, density, positions.Length, 0,
-            watch, preprocessing, cancellationToken, progress);
+            watch, preprocessing, cancellationToken, progress, guides);
     }
 
     public static RemeshResult RemeshPoints(ReadOnlySpan<Vector3> positions, ReadOnlySpan<Vector3> normals,
@@ -78,13 +83,12 @@ public static class Remesher
 
     private static RemeshResult Finish(Hierarchy hierarchy, PreparedMesh? mesh, RemeshOptions options,
         TargetDensity density, int inputCount, int filtered, Stopwatch watch, TimeSpan preprocessing,
-        CancellationToken token,
-        IProgress<RemeshStage>? progress)
+        CancellationToken token, IProgress<RemeshStage>? progress, CurveGuideSet? guides = null)
     {
         // Both mesh and point inputs share field solving and extraction from this point on.
         TimeSpan hierarchyTime = watch.Elapsed - preprocessing;
         progress?.Report(RemeshStage.Fields);
-        (TimeSpan orientationTime, TimeSpan positionTime) = FieldSolver.Solve(hierarchy, mesh, options, token);
+        (TimeSpan orientationTime, TimeSpan positionTime) = FieldSolver.Solve(hierarchy, mesh, options, token, guides: guides);
         progress?.Report(RemeshStage.Extraction);
         var timer = Stopwatch.StartNew();
         ExtractedGraph graph = ExtractedGraph.Build(hierarchy, mesh, options, token);

@@ -1,10 +1,19 @@
+using GH_IO.Serialization;
 using Grasshopper.Kernel;
 using InstantMeshes.Core;
+using InstantMeshes.RhinoGeometry;
+using Rhino;
+using Rhino.Geometry;
 
 namespace InstantMeshes.GrasshopperHost;
 
 public sealed class TypedRemeshComponent : RemeshComponentBase
 {
+    private const int OrientationGuidesIndex = 15;
+    private const int EdgePathGuidesIndex = 16;
+    private const int GuideStrengthIndex = 17;
+    private const string GuideInputsSaved = "GuideInputs";
+
     public TypedRemeshComponent()
         : base("Instant Meshes (Typed)", "IM Remesh Typed", "Remesh with separate Grasshopper inputs for each solver setting.")
     {
@@ -23,6 +32,11 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
         geometry types and also reprojects mesh results onto the input surface. Point Neighbors
         controls the neighborhood size used for point clouds. The managed solver uses one worker
         and deterministic execution.</p>
+        <h3>Guide curves</h3>
+        <p>Connect contours or other curves on or near the input mesh. Orientation Guides steer
+        edge direction. Edge Path Guides also pull a row of edges toward the curve. You can use
+        both inputs in one solve. Guide Strength ranges from 0 to 1 and defaults to 1. The result
+        follows guides approximately, depending on edge length and nearby constraints.</p>
         """ + HelpSources;
 
     protected override void RegisterSettings(GH_InputParamManager parameters)
@@ -55,6 +69,71 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
             GH_ParamAccess.item, 1);
         parameters.AddBooleanParameter("Deterministic", "DT", "The managed solver uses deterministic execution.",
             GH_ParamAccess.item, true);
+        parameters[parameters.AddCurveParameter("Orientation Guides", "OG", "Curves that steer mesh edge directions.",
+            GH_ParamAccess.list)].Optional = true;
+        parameters[parameters.AddCurveParameter("Edge Path Guides", "EP", "Curves that steer edge directions and attract a row of edges.",
+            GH_ParamAccess.list)].Optional = true;
+        parameters[parameters.AddNumberParameter("Guide Strength", "GS", "Influence of the guide curves from 0 (off) to 1 (full). Default 1.",
+            GH_ParamAccess.item, 1)].Optional = true;
+    }
+
+    public override bool Write(GH_IWriter writer)
+    {
+        writer.SetBoolean(GuideInputsSaved, true);
+        return base.Write(writer);
+    }
+
+    public override bool Read(GH_IReader reader)
+    {
+        if (reader.ItemExists(GuideInputsSaved))
+        {
+            return base.Read(reader);
+        }
+
+        // Old definitions serialize only the original inputs. Read that layout before adding the optional inputs.
+        IGH_Param[] added = Params.Input.Skip(OrientationGuidesIndex).ToArray();
+        foreach (IGH_Param parameter in added)
+        {
+            Params.UnregisterInputParameter(parameter, false);
+        }
+        try
+        {
+            return base.Read(reader);
+        }
+        finally
+        {
+            foreach (IGH_Param parameter in added)
+            {
+                Params.RegisterInputParam(parameter);
+            }
+            Params.OnParametersChanged();
+        }
+    }
+
+    private protected override GeometrySnapshot ReadGuides(IGH_DataAccess data, GeometrySnapshot snapshot)
+    {
+        List<Curve> orientation = [], edgePaths = [];
+        data.GetDataList(OrientationGuidesIndex, orientation);
+        data.GetDataList(EdgePathGuidesIndex, edgePaths);
+        if (orientation.Count == 0 && edgePaths.Count == 0)
+        {
+            return snapshot;
+        }
+
+        double strength = 1;
+        data.GetData(GuideStrengthIndex, ref strength);
+        if (!double.IsFinite(strength) || strength < 0 || strength > 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(strength), "Guide strength must be between 0 and 1.");
+        }
+        if (strength == 0)
+        {
+            return snapshot;
+        }
+
+        RhinoDoc? document = RhinoDoc.ActiveDoc;
+        return snapshot.WithGuides(orientation, edgePaths, (float)strength,
+            document?.ModelAbsoluteTolerance ?? 0.001, document?.ModelAngleToleranceRadians ?? Math.PI / 180);
     }
 
     protected override RemeshOptions ReadOptions(IGH_DataAccess data)

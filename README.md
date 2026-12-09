@@ -25,6 +25,7 @@ In Rhino 8 SR32 or later on Windows or macOS, open **`_PackageManager`**, search
 
 - In Rhino, run **InstantMeshesRemesh** and select a mesh or oriented point cloud. The command adds a new mesh alongside the original.
 - In Grasshopper, look under **Mesh → IM**. **Instant Meshes** has an optional target vertex count and **Options** text input. **Instant Meshes (Typed)** exposes the settings individually. Right-click either component and select **Help** for setup, examples, and source links.
+- In **Instant Meshes (Typed)**, connect contours to **Orientation Guides** to steer edge flow or **Edge Path Guides** to also pull a row of edges toward the curves. [Guide curves](docs/OPTIONS.md#guide-the-edge-flow-with-contours)
 - The two example definitions embed the same original bunny mesh. Open either one to try the workflow. [Options example](examples/Instant%20Meshes%20-%20Options.gh) · [Typed example](examples/Instant%20Meshes%20-%20Typed.gh)
 
 ### Install a local Yak package on macOS
