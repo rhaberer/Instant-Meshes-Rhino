@@ -52,6 +52,8 @@ Choose one target among edge length, faces, and vertices, or leave density on Au
 
 ## Performance
 
+The current solver defaults to four workers. On Apple Silicon, the Stanford Armadillo took 4.46 s with four workers and 7.08 s with one. A batch of eight small meshes took 220 ms and 904 ms, respectively. The worker limits produced identical ordered geometry. [Current timing results and reproduction commands](docs/PERFORMANCE.md#worker-scaling)
+
 Version **1.0.0** was benchmarked on 17 configurations against the pinned C++ port on Apple Silicon. These are median solver times in stable mode, Grasshopper’s default. Both solvers used one worker. [Full benchmark, both arithmetic modes](benchmarks/1.0.0.md)
 
 | Input | C++ port | C# 1.0.0 | C# solve time |

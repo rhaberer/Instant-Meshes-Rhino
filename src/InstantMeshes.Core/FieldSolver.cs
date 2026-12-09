@@ -99,7 +99,7 @@ internal static class FieldSolver
             for (int iteration = 0; iteration < Iterations; iteration++)
             {
                 IteratePositions(level, local, basis, midpoints, scale, inverse, triangular, extrinsic,
-                    hierarchy.Stable, token);
+                    hierarchy.Stable, options.Workers, token);
                 observe?.Invoke(FieldKind.Position, depth, iteration, level.Origins);
             }
             if (depth > 0)
@@ -115,9 +115,12 @@ internal static class FieldSolver
         RemeshOptions options, bool stable, CancellationToken token)
     {
         // Colors group nonadjacent vertices; phases and neighbor updates remain ordered.
-        foreach (int[] phase in level.Phases)
+        level.VisitPhases(options.Workers, token, UpdateRange);
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        void UpdateRange(int[] phase, int startIndex, int end)
         {
-            for (int index = 0; index < phase.Length; index++)
+            for (int index = startIndex; index < end; index++)
             {
                 CheckCancellation(index, token);
                 int i = phase[index];
@@ -190,11 +193,14 @@ internal static class FieldSolver
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void IteratePositions(HierarchyLevel level, FieldConstraint[]? constraints, PositionBasis[] basis,
         Vector3[] midpoints, float scale,
-        float inverse, bool triangular, bool extrinsic, bool stable, CancellationToken token)
+        float inverse, bool triangular, bool extrinsic, bool stable, int workers, CancellationToken token)
     {
-        foreach (int[] phase in level.Phases)
+        level.VisitPhases(workers, token, UpdateRange);
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        void UpdateRange(int[] phase, int startIndex, int end)
         {
-            for (int index = 0; index < phase.Length; index++)
+            for (int index = startIndex; index < end; index++)
             {
                 CheckCancellation(index, token);
                 int i = phase[index];
@@ -283,7 +289,7 @@ internal static class FieldSolver
         int symmetry = options.OrientationSymmetry;
         if (guides is not null)
         {
-            CurveGuideConstraints.Add(basis, mesh, guides, symmetry, scale, token);
+            CurveGuideConstraints.Add(basis, mesh, guides, symmetry, scale, token, options.Workers);
         }
         if (options.AlignToBoundaries)
         {

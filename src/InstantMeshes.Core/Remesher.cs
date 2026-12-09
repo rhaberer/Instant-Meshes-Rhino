@@ -55,7 +55,7 @@ public static class Remesher
 
         TimeSpan preprocessing = watch.Elapsed;
         progress?.Report(RemeshStage.Hierarchy);
-        Hierarchy hierarchy = Hierarchy.Build(mesh, density.Scale, stable, cancellationToken);
+        Hierarchy hierarchy = Hierarchy.Build(mesh, density.Scale, stable, cancellationToken, workers: options.Workers);
         return Finish(hierarchy, mesh, options, density, positions.Length, 0,
             watch, preprocessing, cancellationToken, progress, guides);
     }
@@ -76,7 +76,7 @@ public static class Remesher
         TargetDensity density = TargetDensity.Resolve(options, surfaceArea, vertices.Length);
         TimeSpan preprocessing = watch.Elapsed;
         progress?.Report(RemeshStage.Hierarchy);
-        Hierarchy hierarchy = Hierarchy.Build(level, density.Scale, stable, cancellationToken);
+        Hierarchy hierarchy = Hierarchy.Build(level, density.Scale, stable, cancellationToken, workers: options.Workers);
         return Finish(hierarchy, null, options, density, positions.Length, filteredPoints,
             watch, preprocessing, cancellationToken, progress);
     }
@@ -117,6 +117,7 @@ public static class Remesher
             throw new ArgumentOutOfRangeException(nameof(options), "Crease angle must be between 0 and 180 degrees.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.WorkerLimit);
         ArgumentOutOfRangeException.ThrowIfNegative(options.SmoothingPasses);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.PointNeighbors);
     }

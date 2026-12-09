@@ -16,11 +16,29 @@ internal sealed class HierarchyLevel(Vector3[] positions, Vector3[] normals, flo
     public float[] Areas { get; } = areas;
     public int[] Offsets { get; } = offsets;
     public Link[] Links { get; } = links;
+    public bool[] ParallelPhases { get; set; } = [];
     public int[][] Phases { get; set; } = [];
     public int[] Parents { get; set; } = [];
     public int[] Children { get; set; } = [];
     public Vector3[] Orientations { get; } = new Vector3[positions.Length];
     public Vector3[] Origins { get; } = new Vector3[positions.Length];
+
+    public void VisitPhases(int workers, CancellationToken token, Action<int[], int, int> update)
+    {
+        // Finish each color before the next color reads the updated field.
+        for (int color = 0; color < Phases.Length; color++)
+        {
+            int[] phase = Phases[color];
+            if (workers > 1 && ParallelPhases.Length > 0 && ParallelPhases[color])
+            {
+                SolverParallel.ForRanges(phase.Length, workers, token, (start, end) => update(phase, start, end));
+            }
+            else
+            {
+                update(phase, 0, phase.Length);
+            }
+        }
+    }
 
     // Compressed rows preserve the order in which neighboring links were assembled.
     public ReadOnlySpan<Link> Neighbors(int vertex) =>
@@ -38,7 +56,7 @@ internal sealed class Hierarchy
     private Hierarchy(float scale, bool stable) => (Scale, Stable) = (scale, stable);
 
     public static Hierarchy Build(PreparedMesh mesh, float scale, bool stable, CancellationToken token,
-        Action<int, EdgeCandidate[]>? observeCandidates = null)
+        Action<int, EdgeCandidate[]>? observeCandidates = null, int workers = 1)
     {
         var links = new Link[mesh.Neighbors.Length];
         for (int index = 0; index < links.Length; index++)
@@ -47,11 +65,11 @@ internal sealed class Hierarchy
         }
 
         return Build(new HierarchyLevel(mesh.Positions, mesh.Normals, mesh.Areas, mesh.NeighborOffsets, links),
-            scale, stable, token, observeCandidates);
+            scale, stable, token, observeCandidates, workers);
     }
 
     public static Hierarchy Build(HierarchyLevel level, float scale, bool stable, CancellationToken token,
-        Action<int, EdgeCandidate[]>? observeCandidates = null)
+        Action<int, EdgeCandidate[]>? observeCandidates = null, int workers = 1)
     {
         var hierarchy = new Hierarchy(scale, stable);
         for (int depth = 0; ; depth++)
@@ -61,7 +79,7 @@ internal sealed class Hierarchy
                 level = hierarchy.RegularizeAreas(level, token);
             }
 
-            level.Phases = Color(level, token);
+            level.Phases = Color(level, token, workers);
             Initialize(level, scale, token);
             hierarchy.Levels.Add(level);
             if (depth == MaxDepth || (depth > 0 && level.Positions.Length == 1))
@@ -69,7 +87,7 @@ internal sealed class Hierarchy
                 return hierarchy;
             }
 
-            level = Collapse(level, stable, token, depth, observeCandidates);
+            level = Collapse(level, stable, token, depth, observeCandidates, workers);
         }
     }
 
@@ -144,38 +162,43 @@ internal sealed class Hierarchy
         (Int128)FixedUnits(a.Z) * FixedUnits(b.Z);
 
     private static HierarchyLevel Collapse(HierarchyLevel level, bool stable, CancellationToken token,
-        int depth, Action<int, EdgeCandidate[]>? observeCandidates)
+        int depth, Action<int, EdgeCandidate[]>? observeCandidates, int workers)
     {
         int count = level.Positions.Length;
         var candidates = new EdgeCandidate[level.Links.Length];
-        for (int i = 0; i < count; i++)
+        SolverParallel.ForRanges(count, workers, token, ScoreEdges);
+
+        void ScoreEdges(int start, int end)
         {
-            CheckCancellation(i, token);
-            for (int e = level.Offsets[i]; e < level.Offsets[i + 1]; e++)
+            for (int i = start; i < end; i++)
             {
-                int neighbor = level.Links[e].Vertex;
-                float area = level.Areas[i], neighborArea = level.Areas[neighbor];
-                Vector3 normal = level.Normals[i], neighborNormal = level.Normals[neighbor];
-                // Eigen's dynamic column dot groups the first two products.
-                float score = ((normal.X * neighborNormal.X + normal.Y * neighborNormal.Y) +
-                    normal.Z * neighborNormal.Z) * (area > neighborArea ? area / neighborArea : neighborArea / area);
-                if (stable)
+                CheckCancellation(i, token);
+                for (int e = level.Offsets[i]; e < level.Offsets[i + 1]; e++)
                 {
-                    long areaA = FixedUnits(area), areaB = FixedUnits(neighborArea);
-                    Int128 dot = FixedNormalDot(normal, neighborNormal);
-                    candidates[e] = new(i, neighbor, e, RoundStorage(score),
-                        checked(dot * Math.Max(areaA, areaB)), Math.Min(areaA, areaB));
-                }
-                else
-                {
-                    candidates[e] = new(i, neighbor, e, score, 0, 1);
+                    int neighbor = level.Links[e].Vertex;
+                    float area = level.Areas[i], neighborArea = level.Areas[neighbor];
+                    Vector3 normal = level.Normals[i], neighborNormal = level.Normals[neighbor];
+                    // Eigen's dynamic column dot groups the first two products.
+                    float score = ((normal.X * neighborNormal.X + normal.Y * neighborNormal.Y) +
+                        normal.Z * neighborNormal.Z) * (area > neighborArea ? area / neighborArea : neighborArea / area);
+                    if (stable)
+                    {
+                        long areaA = FixedUnits(area), areaB = FixedUnits(neighborArea);
+                        Int128 dot = FixedNormalDot(normal, neighborNormal);
+                        candidates[e] = new(i, neighbor, e, RoundStorage(score),
+                            checked(dot * Math.Max(areaA, areaB)), Math.Min(areaA, areaB));
+                    }
+                    else
+                    {
+                        candidates[e] = new(i, neighbor, e, score, 0, 1);
+                    }
                 }
             }
         }
 
         // Greedy matching below accepts at most one edge per fine vertex.
         // The comparator also fixes the order of equal scores.
-        Array.Sort(candidates, stable ? CompareStable : CompareOrdinary);
+        SortCandidates(candidates, stable ? CompareStable : CompareOrdinary, workers, token);
         token.ThrowIfCancellationRequested();
         observeCandidates?.Invoke(depth, candidates);
 
@@ -282,6 +305,69 @@ internal sealed class Hierarchy
         }
     }
 
+    private static void SortCandidates(EdgeCandidate[] candidates, Comparison<EdgeCandidate> compare,
+        int workers, CancellationToken token)
+    {
+        const int minimumPartition = 16384;
+        if (workers == 1 || candidates.Length < minimumPartition)
+        {
+            Array.Sort(candidates, compare);
+            return;
+        }
+
+        // Make disjoint ordered partitions in place. The greedy matcher still consumes one sorted array.
+        var ranges = new List<(int Start, int Length)>();
+        Partition(0, candidates.Length, workers * 2);
+        SolverParallel.For(ranges.Count, workers, token, index =>
+        {
+            var (start, length) = ranges[index];
+            candidates.AsSpan(start, length).Sort(compare);
+        });
+
+        void Partition(int start, int end, int budget)
+        {
+            token.ThrowIfCancellationRequested();
+            if (budget <= 1 || end - start < minimumPartition)
+            {
+                ranges.Add((start, end - start));
+                return;
+            }
+
+            // The median of three reduces imbalance for sorted input. The budget bounds recursion depth.
+            EdgeCandidate a = candidates[start], b = candidates[start + (end - start) / 2], c = candidates[end - 1];
+            if (compare(a, b) > 0)
+            {
+                (a, b) = (b, a);
+            }
+            if (compare(b, c) > 0)
+            {
+                b = c;
+            }
+            EdgeCandidate pivot = compare(a, b) > 0 ? a : b;
+            int left = start, right = end - 1;
+            while (left <= right)
+            {
+                while (compare(candidates[left], pivot) < 0)
+                {
+                    left++;
+                }
+                while (compare(candidates[right], pivot) > 0)
+                {
+                    right--;
+                }
+                if (left <= right)
+                {
+                    (candidates[left], candidates[right]) = (candidates[right], candidates[left]);
+                    left++;
+                    right--;
+                }
+            }
+
+            Partition(start, right + 1, budget / 2);
+            Partition(left, end, budget - budget / 2);
+        }
+    }
+
     private static int CompareOrdinary(EdgeCandidate a, EdgeCandidate b)
     {
         int score = b.Score.CompareTo(a.Score);
@@ -300,7 +386,7 @@ internal sealed class Hierarchy
         return first == 0 ? a.B.CompareTo(b.B) : first;
     }
 
-    private static int[][] Color(HierarchyLevel level, CancellationToken token)
+    private static int[][] Color(HierarchyLevel level, CancellationToken token, int workers)
     {
         int count = level.Positions.Length;
         var permutation = new int[count];
@@ -356,6 +442,29 @@ internal sealed class Hierarchy
             phases[colors[i]].Add(i);
         }
 
+        if (workers > 1 && count >= SolverParallel.MinimumRange)
+        {
+            // Nonmanifold inputs can have one-way links that the greedy coloring did not see.
+            // Keep the original in-place order for a color containing any such dependency.
+            bool[] independent = Array.ConvertAll(phases, phase => phase.Count >= SolverParallel.MinimumRange);
+            for (int i = 0; i < count; i++)
+            {
+                CheckCancellation(i, token);
+                int color = colors[i];
+                if (independent[color])
+                {
+                    foreach (Link link in level.Neighbors(i))
+                    {
+                        if (link.Vertex != i && link.Weight != 0 && colors[link.Vertex] == color)
+                        {
+                            independent[color] = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            level.ParallelPhases = independent;
+        }
         return Array.ConvertAll(phases, phase => phase.ToArray());
     }
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using InstantMeshes.Core;
+using InstantMeshes.GrasshopperHost;
 
 internal static class Smoke
 {
@@ -83,6 +84,9 @@ internal static class Smoke
             }
         }
 
+        Expect<ArgumentOutOfRangeException>(() => Remesher.RemeshTriangles(grid, faces,
+            new RemeshOptions { WorkerLimit = 0 }));
+        VerifyBatchWorkers();
         VerifyCanonicalVectors();
         VerifyCornerTies();
         VerifyRadiusReduction();
@@ -106,6 +110,39 @@ internal static class Smoke
         Expect<OverflowException>(() => Preprocessing.FixedUnits(float.MaxValue));
         Console.WriteLine("Density, cancellation, disconnected input, fixed arithmetic, zero-area scores and invalid-input checks passed.");
         return 0;
+    }
+
+    private static void VerifyBatchWorkers()
+    {
+        // One mesh, unequal shares, a list longer than its budget, and per-iteration limit changes.
+        int[] limits = [4, 3, 3, 1, 2, 2, 2, 2, 1];
+        int[] expected = [4, 2, 1, 1, 1, 1, 1, 1, 1];
+        var actual = new int[limits.Length];
+        int reserved = 0;
+        BatchWorkers.Run(limits, default, (index, workers) =>
+        {
+            if (Interlocked.Add(ref reserved, workers) > limits[index])
+            {
+                throw new InvalidDataException("A batch exceeded its shared budget.");
+            }
+            actual[index] = workers;
+            Interlocked.Add(ref reserved, -workers);
+        });
+        if (!actual.SequenceEqual(expected))
+        {
+            throw new InvalidDataException("A batch assigned the wrong per-mesh worker limits.");
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        Expect<OperationCanceledException>(() =>
+            BatchWorkers.Run([1, 1, 4], cancellation.Token, (index, workers) =>
+            {
+                if (index > 0)
+                {
+                    throw new InvalidDataException("A cancelled batch started another mesh.");
+                }
+                cancellation.Cancel();
+            }));
     }
 
     private static void VerifyCanonicalVectors()

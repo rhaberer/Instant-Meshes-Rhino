@@ -30,8 +30,8 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
         and set Quad Dominant and Align Boundaries to True.</p>
         <p>Align Boundaries and Crease Angle apply to meshes. Smoothing Passes applies to both
         geometry types and also reprojects mesh results onto the input surface. Point Neighbors
-        controls the neighborhood size used for point clouds. The managed solver uses one worker
-        and deterministic execution.</p>
+        controls the neighborhood size used for point clouds. Worker Limit shares the available
+        workers across the batch and within each solve. Results are deterministic at every limit.</p>
         <h3>Guide curves</h3>
         <p>Connect contours or other curves on or near the input mesh. Orientation Guides steer
         edge direction. Edge Path Guides also pull a row of edges toward the curve. You can use
@@ -65,8 +65,8 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
             GH_ParamAccess.item, 10);
         parameters.AddBooleanParameter("Stable Topology", "ST", "Use canonical arithmetic. Default true.",
             GH_ParamAccess.item, true);
-        parameters.AddIntegerParameter("Worker Limit", "W", "The managed solver uses one worker.",
-            GH_ParamAccess.item, 1);
+        parameters.AddIntegerParameter("Worker Limit", "W", "Maximum workers shared by input items and each solve. Default 4.",
+            GH_ParamAccess.item, RemeshOptions.DefaultWorkerLimit);
         parameters.AddBooleanParameter("Deterministic", "DT", "The managed solver uses deterministic execution.",
             GH_ParamAccess.item, true);
         parameters[parameters.AddCurveParameter("Orientation Guides", "OG", "Curves that steer mesh edge directions.",
@@ -140,7 +140,7 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
     {
         double scale = 0, crease = -1;
         int faceCount = 0, vertices = 0;
-        int orientation = 4, position = 4, passes = 2, neighbors = 10, workers = 1;
+        int orientation = 4, position = 4, passes = 2, neighbors = 10, workers = RemeshOptions.DefaultWorkerLimit;
         bool dominant = false, intrinsic = false, boundary = false;
         bool stable = true, deterministic = true;
         bool hasScale = data.GetData(1, ref scale);
@@ -165,11 +165,6 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
         if (workers < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(workers), "Worker limit must be positive.");
-        }
-
-        if (workers > 1)
-        {
-            AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Worker limit ignored. The managed solver uses one worker.");
         }
 
         if (!deterministic)
@@ -197,6 +192,7 @@ public sealed class TypedRemeshComponent : RemeshComponentBase
             CreaseAngle = crease == -1 ? null : (float)crease,
             SmoothingPasses = passes,
             PointNeighbors = neighbors,
+            WorkerLimit = workers,
             StableTopology = stable
         };
     }

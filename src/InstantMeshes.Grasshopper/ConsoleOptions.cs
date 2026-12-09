@@ -85,11 +85,7 @@ internal static class ConsoleOptions
                     break;
                 case "-t":
                 case "--threads":
-                    if (ReadInteger(ReadValue(), flag, 1) != 1)
-                    {
-                        warnings.Add($"{flag} ignored. The managed solver uses one worker.");
-                    }
-
+                    options = options with { WorkerLimit = ReadInteger(ReadValue(), flag, 1) };
                     break;
                 case "-d":
                 case "--deterministic":

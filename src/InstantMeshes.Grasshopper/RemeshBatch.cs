@@ -8,8 +8,8 @@ internal sealed record RemeshOutcome(RemeshInput Input, RemeshResult? Result, Ex
 
 internal sealed class RemeshBatch : IDisposable
 {
-    // Serialize solves across components while their memory budget is unqualified.
-    private static readonly SemaphoreSlim SolverSlot = new(1);
+    // One active batch across components keeps overlapping solutions from multiplying their worker budgets.
+    private static readonly SemaphoreSlim BatchSlot = new(1);
     private readonly CancellationTokenSource cancellation = new();
 
     public IReadOnlyDictionary<int, RemeshInput> Inputs { get; }
@@ -24,28 +24,39 @@ internal sealed class RemeshBatch : IDisposable
 
     private async Task<Dictionary<int, RemeshOutcome>> SolveAsync()
     {
-        var results = new Dictionary<int, RemeshOutcome>(Inputs.Count);
-        await SolverSlot.WaitAsync(Token).ConfigureAwait(false);
+        await BatchSlot.WaitAsync(Token).ConfigureAwait(false);
         try
         {
-            foreach (var (index, input) in Inputs)
+            var entries = Inputs.ToArray();
+            int[] limits = Array.ConvertAll(entries, entry => entry.Value.Options.Workers);
+            var outcomes = new RemeshOutcome[entries.Length];
+            BatchWorkers.Run(limits, Token, (slot, workers) =>
             {
-                Token.ThrowIfCancellationRequested();
+                RemeshInput input = entries[slot].Value;
                 try
                 {
-                    results.Add(index, new(input, input.Geometry.Solve(input.Options, Token), null));
+                    var options = input.Options with { WorkerLimit = workers };
+                    outcomes[slot] = new(input, input.Geometry.Solve(options, Token), null);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    results.Add(index, new(input, null, ex));
+                    outcomes[slot] = new(input, null, ex);
                 }
+            });
+
+            Token.ThrowIfCancellationRequested();
+            // Publish in Grasshopper iteration order, independent of completion order.
+            var results = new Dictionary<int, RemeshOutcome>(entries.Length);
+            for (int i = 0; i < entries.Length; i++)
+            {
+                results.Add(entries[i].Key, outcomes[i]);
             }
+            return results;
         }
         finally
         {
-            SolverSlot.Release();
+            BatchSlot.Release();
         }
-        return results;
     }
 
     public void Cancel() => cancellation.Cancel();

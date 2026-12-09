@@ -26,6 +26,12 @@ In **Instant Meshes (Typed)**, connect a mesh to **Geometry** and curves on or n
 
 Both curve inputs accept lists, and you can use them together. Flatten a curve tree if all its curves should guide the same mesh. To align edge rows with sections of a mesh, connect Rhino `Contour` curves to **Edge Path Guides**. The solver projects curve samples to the nearest triangles and remeshes the surface in one solve. Alignment is approximate and depends on target edge length, curve spacing, and nearby constraints. **Align Boundaries** takes priority at vertices on an open boundary. Guide curves apply to mesh input. [Original Instant Meshes brushes](https://igl.ethz.ch/projects/instant-meshes/instant-meshes-SA-2015-jakob-et-al-compressed.pdf#page=8)
 
+## Worker limit
+
+On the active canvas, uncached items in a component share one budget. With **W = 4**, one mesh can use four workers, two meshes can use two each, and a list of four or more can run up to four single-worker solves together. Small field phases run serially. If W varies along a data tree, each consecutive group with the same effective limit finishes before the next group starts. Overlapping component batches take turns, and results retain their original branches.
+
+Grasshopper Player and detached documents solve one item at a time for same-solution output. Each item can use its full worker limit. The Rhino command exposes the same setting as **WorkerLimit**.
+
 ## Flag reference
 
 | Typed input | Options flag | Meaning and default |
@@ -42,7 +48,7 @@ Both curve inputs accept lists, and you can use them together. Flatten a curve t
 | Smoothing Passes | `-S`, `--smooth` | Smoothing iterations for both input types. Mesh results are also reprojected to the input surface. Default 2. Use 0 to skip. |
 | Point Neighbors | `-k`, `--knn` | Maximum neighbors per oriented point. Default 10. |
 | Stable Topology | `--stable-topology`, `--ordinary` | Stable arithmetic is on by default. If both flags are supplied, the last one wins. |
-| Worker Limit | `-t`, `--threads` | The solver uses one worker. Requests for more produce a warning. |
+| Worker Limit | `-t`, `--threads` | Positive maximum shared by the batch and each solve. Default 4, capped at the available logical processors. Use 1 for serial execution. |
 | Deterministic | `-d`, `--deterministic` | Execution is deterministic. Disabling it on the typed component produces a warning. |
 
 Choose a single density target, or leave all targets empty for Auto. In the compact component, a density flag in Options overrides the Target Vertices input. Repeated flags for the same density use the last value. Flags are case-sensitive and decimal values use a dot.

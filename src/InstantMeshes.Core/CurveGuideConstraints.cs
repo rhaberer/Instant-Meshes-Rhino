@@ -33,9 +33,9 @@ internal sealed class CurveGuideSet(CurveGuide[] curves, float strength)
 internal static class CurveGuideConstraints
 {
     public static void Add(FieldConstraint[] constraints, PreparedMesh mesh, CurveGuideSet guides,
-        int symmetry, float scale, CancellationToken token)
+        int symmetry, float scale, CancellationToken token, int workers = 1)
     {
-        var surface = new TriangleProjection(mesh, token);
+        var surface = new TriangleProjection(mesh, token, workers);
         double spacing = scale / 8d;
         ReadOnlySpan<CurveGuide> curves = guides.Curves;
         for (int guideIndex = 0; guideIndex < curves.Length; guideIndex++)

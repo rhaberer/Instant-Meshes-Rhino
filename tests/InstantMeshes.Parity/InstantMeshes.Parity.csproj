@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/InstantMeshes.Grasshopper/BatchWorkers.cs" Link="BatchWorkers.cs" />
     <ProjectReference Include="../../src/InstantMeshes.Core/InstantMeshes.Core.csproj" />
   </ItemGroup>
 </Project>

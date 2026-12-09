@@ -1,4 +1,32 @@
-# C# versus native performance
+# Remeshing performance
+
+## Worker scaling
+
+The current managed solver defaults to four workers. These are median wall times on a 10-logical-processor Apple Silicon Mac with .NET 10.0.9, using the Release build targeting .NET 8. Each case ran two warm-up pairs followed by four measured pairs, alternating which worker count ran first. Tiered compilation was disabled. Times cover the entire core solve, including preprocessing, fields, extraction, smoothing, and curve constraints where applicable. The batch also includes the Grasshopper batch scheduler. File parsing, Rhino geometry conversion, and Grasshopper publication are outside the timed interval. [Raw samples, fixture hashes and output hashes](../benchmarks/worker-scaling.json)
+
+| Input | One worker | Four workers | Speedup |
+| --- | ---: | ---: | ---: |
+| Torus, 1,920 triangles | 67 ms | 69 ms | 0.97× |
+| Dense torus, 69,120 triangles | 1.15 s | 715 ms | 1.61× |
+| Same dense torus with both curve guides | 1.03 s | 547 ms | 1.89× |
+| Stanford Armadillo, 345,944 triangles | 7.08 s | 4.46 s | 1.59× |
+| Large torus, 377,280 triangles, ordinary arithmetic | 3.18 s | 2.25 s | 1.41× |
+| Oriented torus, 10,368 points | 366 ms | 280 ms | 1.31× |
+| Batch of eight small torus solves | 904 ms | 220 ms | 4.11× |
+
+All rows use stable arithmetic except the large torus. The guided mesh has both orientation and edge-path constraints at strength 0.65. The batch uses eight uncached solves on the small torus with vertex targets from 200 to 270. One worker runs those solves sequentially. Four workers run up to four meshes concurrently.
+
+Across 12 configurations, every timed and warm-up solve reproduced face arity, ordered indices, vertex coordinates, vertex normals, and face normals byte for byte. The same geometry hashes also matched the pre-threading C# solver with curve guides. The matrix includes creases, aligned boundaries, intrinsic triangle output and the Stanford Bunny. A separate check ran the compiled Grasshopper assembly’s batch code and verified iteration keys, mixed worker limits, per-item errors, cancellation, and recovery. Timings vary with machine load.
+
+Run the comparisons from the repository root. The runner emits all eight timed samples and checks the output of each solve.
+
+~~~sh
+dotnet build tests/InstantMeshes.Parity -c Release
+DOTNET_TieredCompilation=0 dotnet tests/InstantMeshes.Parity/bin/Release/net8.0/InstantMeshes.Parity.dll \
+  --worker-benchmark tests/fixtures/generated/torus-dense.obj 2000 stable guides
+DOTNET_TieredCompilation=0 dotnet tests/InstantMeshes.Parity/bin/Release/net8.0/InstantMeshes.Parity.dll \
+  --worker-benchmark tests/fixtures/generated/torus.obj 200 stable batch
+~~~
 
 ## Version 1.0.0
 

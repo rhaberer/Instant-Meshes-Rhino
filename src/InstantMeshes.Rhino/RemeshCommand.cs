@@ -136,6 +136,7 @@ public sealed class RemeshCommand : Command
             Settings.GetDouble("Crease", -1),
             Settings.GetInteger("Smoothing", 2),
             Settings.GetInteger("Neighbors", 10),
+            Settings.GetInteger("WorkerLimit", RemeshOptions.DefaultWorkerLimit),
             Settings.GetBool("Extrinsic", true),
             Settings.GetBool("Boundary", false),
             Settings.GetBool("Stable", true));
@@ -151,6 +152,7 @@ public sealed class RemeshCommand : Command
         Settings.SetDouble("Crease", options.CreaseAngle ?? -1);
         Settings.SetInteger("Smoothing", options.SmoothingPasses);
         Settings.SetInteger("Neighbors", options.PointNeighbors);
+        Settings.SetInteger("WorkerLimit", options.WorkerLimit);
         Settings.SetBool("Extrinsic", options.Extrinsic);
         Settings.SetBool("Boundary", options.AlignToBoundaries);
         Settings.SetBool("Stable", options.StableTopology);
@@ -161,14 +163,14 @@ public sealed class RemeshCommand : Command
         private static readonly int[] Orientations = [2, 4, 6];
         private readonly int densityOption, faceOption, orientationOption;
         private OptionDouble target, crease;
-        private OptionInteger smoothing, neighbors;
+        private OptionInteger smoothing, neighbors, workers;
         private OptionToggle extrinsic, boundary, stable;
         private DensityMode density;
         private FaceMode faces;
         private int orientation;
 
         public CommandOptions(GetObject objectSelector, DensityMode density, FaceMode faces, int orientation,
-            double target, double crease, int smoothing, int neighbors, bool extrinsic, bool boundary, bool stable)
+            double target, double crease, int smoothing, int neighbors, int workers, bool extrinsic, bool boundary, bool stable)
         {
             this.density = density;
             this.faces = faces;
@@ -178,6 +180,7 @@ public sealed class RemeshCommand : Command
             this.crease = new(crease, -1, 180);
             this.smoothing = new(smoothing, 0, int.MaxValue);
             this.neighbors = new(neighbors, 1, int.MaxValue);
+            this.workers = new(workers, 1, int.MaxValue);
             this.extrinsic = new(extrinsic, "Intrinsic", "Extrinsic");
             this.boundary = new(boundary, "No", "Yes");
             this.stable = new(stable, "Off", "On");
@@ -188,6 +191,7 @@ public sealed class RemeshCommand : Command
             objectSelector.AddOptionDouble("CreaseAngle", ref this.crease);
             objectSelector.AddOptionInteger("Smoothing", ref this.smoothing);
             objectSelector.AddOptionInteger("PointNeighbors", ref this.neighbors);
+            objectSelector.AddOptionInteger("WorkerLimit", ref this.workers);
             objectSelector.AddOptionToggle("Field", ref this.extrinsic);
             objectSelector.AddOptionToggle("AlignBoundaries", ref this.boundary);
             objectSelector.AddOptionToggle("StableTopology", ref this.stable);
@@ -220,6 +224,7 @@ public sealed class RemeshCommand : Command
             CreaseAngle = crease.CurrentValue >= 0 ? (float)crease.CurrentValue : null,
             SmoothingPasses = smoothing.CurrentValue,
             PointNeighbors = neighbors.CurrentValue,
+            WorkerLimit = workers.CurrentValue,
             StableTopology = stable.CurrentValue
         };
     }

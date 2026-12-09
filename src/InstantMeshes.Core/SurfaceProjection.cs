@@ -41,35 +41,38 @@ internal static class SurfaceProjection
             }
         }
         int[][] neighbors = Array.ConvertAll(adjacent, set => set.ToArray());
-        TriangleProjection? surface = mesh is null ? null : new(mesh, token);
+        TriangleProjection? surface = mesh is null ? null : new(mesh, token, options.Workers);
         // Double buffers keep each smoothing pass independent of its traversal order.
         var nextPositions = new Vector3[positions.Length];
         var nextNormals = new Vector3[normals.Length];
         for (int pass = 0; pass < options.SmoothingPasses; pass++)
         {
-            for (int i = 0; i < positions.Length; i++)
+            SolverParallel.ForRanges(positions.Length, options.Workers, token, (start, end) =>
             {
-                CheckCancellation(i, token);
-                if (neighbors[i].Length == 0 || creases.Contains(i))
+                for (int i = start; i < end; i++)
                 {
-                    nextPositions[i] = positions[i];
-                    nextNormals[i] = normals[i];
-                    continue;
-                }
-
-                (Vector3 p, Vector3 n) = Fit(positions, normals, neighbors[i], normals[i], options.StableTopology);
-                if (surface is not null)
-                {
-                    float forward = surface.Intersect(p, n, scale / 2);
-                    float backward = surface.Intersect(p, -n, scale / 2);
-                    if (MathF.Min(forward, backward) < scale * 0.5f)
+                    CheckCancellation(i, token);
+                    if (neighbors[i].Length == 0 || creases.Contains(i))
                     {
-                        p = forward < backward ? p + n * forward : p - n * backward;
+                        nextPositions[i] = positions[i];
+                        nextNormals[i] = normals[i];
+                        continue;
                     }
+
+                    (Vector3 p, Vector3 n) = Fit(positions, normals, neighbors[i], normals[i], options.StableTopology);
+                    if (surface is not null)
+                    {
+                        float forward = surface.Intersect(p, n, scale / 2);
+                        float backward = surface.Intersect(p, -n, scale / 2);
+                        if (MathF.Min(forward, backward) < scale * 0.5f)
+                        {
+                            p = forward < backward ? p + n * forward : p - n * backward;
+                        }
+                    }
+                    nextPositions[i] = Canonical(p, options.StableTopology);
+                    nextNormals[i] = Canonical(n, options.StableTopology);
                 }
-                nextPositions[i] = Canonical(p, options.StableTopology);
-                nextNormals[i] = Canonical(n, options.StableTopology);
-            }
+            });
             (positions, nextPositions) = (nextPositions, positions);
             (normals, nextNormals) = (nextNormals, normals);
         }
@@ -126,9 +129,10 @@ internal sealed class TriangleProjection
 
     private static readonly CenterOrder[] CenterOrders = [new(0), new(1), new(2)];
     private readonly Triangle[] triangles;
-    private readonly List<Node> nodes = [];
+    private readonly Node[] nodes;
+    private readonly Dictionary<int, int> subtreeSizes = [];
 
-    public TriangleProjection(PreparedMesh mesh, CancellationToken token)
+    public TriangleProjection(PreparedMesh mesh, CancellationToken token, int workers = 1)
     {
         triangles = new Triangle[mesh.Triangles.Length / 3];
         for (int i = 0; i < triangles.Length; i++)
@@ -140,11 +144,26 @@ internal sealed class TriangleProjection
             triangles[i] = new(a, b - a, c - a, Vector3.Min(a, Vector3.Min(b, c)),
                 Vector3.Max(a, Vector3.Max(b, c)), (a + b + c) * (1f / 3f), i);
         }
-        Build(0, triangles.Length, token);
+        nodes = new Node[CountNodes(triangles.Length)];
+        Build(0, triangles.Length, 0, workers, token);
+    }
+
+    private int CountNodes(int count)
+    {
+        // Median splits make subtree sizes a function of triangle count alone.
+        // Preassign their original preorder indices so sibling builds can write independently.
+        if (subtreeSizes.TryGetValue(count, out int size))
+        {
+            return size;
+        }
+
+        size = count <= 12 ? 1 : 1 + CountNodes(count / 2) + CountNodes(count - count / 2);
+        subtreeSizes.Add(count, size);
+        return size;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private int Build(int first, int end, CancellationToken token)
+    private void Build(int first, int end, int index, int budget, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Vector3 minimum = new(float.PositiveInfinity), maximum = new(float.NegativeInfinity);
@@ -153,18 +172,39 @@ internal sealed class TriangleProjection
             minimum = Vector3.Min(minimum, triangles[i].Minimum);
             maximum = Vector3.Max(maximum, triangles[i].Maximum);
         }
-        int index = nodes.Count;
-        nodes.Add(new(minimum, maximum, first, end, -1));
+        nodes[index] = new(minimum, maximum, first, end, -1);
         if (end - first > 12)
         {
             int axis = SpatialAxis.Longest(maximum - minimum);
             int split = first + (end - first) / 2;
             PartitionAtMedian(first, end, split, CenterOrders[axis]);
-            Build(first, split, token);
-            int right = Build(split, end, token);
+            int right = index + 1 + subtreeSizes[split - first];
             nodes[index] = nodes[index] with { Right = right };
+            if (budget > 1 && end - first >= 8192)
+            {
+                BuildChildren(first, end, split, index, right, budget, token);
+            }
+            else
+            {
+                Build(first, split, index + 1, 1, token);
+                Build(split, end, right, 1, token);
+            }
         }
-        return index;
+    }
+
+    private void BuildChildren(int first, int end, int split, int index, int right, int budget, CancellationToken token)
+    {
+        SolverParallel.For(2, 2, token, child =>
+        {
+            if (child == 0)
+            {
+                Build(first, split, index + 1, budget / 2, token);
+            }
+            else
+            {
+                Build(split, end, right, budget - budget / 2, token);
+            }
+        });
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

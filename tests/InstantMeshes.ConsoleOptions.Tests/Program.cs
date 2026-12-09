@@ -10,7 +10,7 @@ Require(advanced is
 {
     Density: DensityMode.Faces, Target: 800, Faces: FaceMode.QuadDominant,
     OrientationSymmetry: 2, SmoothingPasses: 0, AlignToBoundaries: true, Extrinsic: false,
-    CreaseAngle: 32.5f, PointNeighbors: 12, StableTopology: false
+    CreaseAngle: 32.5f, PointNeighbors: 12, StableTopology: false, WorkerLimit: 1
 }, "complete option mapping");
 Require(ConsoleOptions.Apply("-r 6 --posy 6 -D -v 120", defaults).Options is
 { OrientationSymmetry: 6, Faces: FaceMode.Triangles, Target: 120 }, "triangular extraction");
@@ -20,8 +20,8 @@ Require(ConsoleOptions.Apply("-c -1 -S 2 -v 100 --vertices 200", defaults).Optio
 { CreaseAngle: null, SmoothingPasses: 2, Target: 200 }, "crease off and repeated alias");
 var (mixed, warnings) = ConsoleOptions.Apply(
     "-F -C --help -psn_0_42 -t 2 -o \"some file.obj\" model.ply -v 750 -b", defaults);
-Require(mixed is { Target: 750, AlignToBoundaries: true }, "valid flags apply alongside ignored arguments");
-Require(warnings.Count == 7 && warnings.All(warning => warning.Contains("ignored", StringComparison.OrdinalIgnoreCase)),
+Require(mixed is { Target: 750, AlignToBoundaries: true, WorkerLimit: 2 }, "valid flags apply alongside ignored arguments");
+Require(warnings.Count == 6 && warnings.All(warning => warning.Contains("ignored", StringComparison.OrdinalIgnoreCase)),
     "each known unsupported argument emits a warning");
 
 foreach (string invalid in new[] { "-s 1 -f 20", "-t 0", "-v", "-c 181", "-r 3", "-p 5",

@@ -2,6 +2,12 @@ using System.Globalization;
 using System.Numerics;
 using InstantMeshes.Core;
 
+if (args.Length == 5 && args[0] == "--worker-benchmark")
+{
+    WorkerBenchmark.Run(args[1], int.Parse(args[2], CultureInfo.InvariantCulture), args[3], args[4]);
+    return 0;
+}
+
 if (args.Length > 0 && args[0] == "--result")
 {
     return ResultParity.Run(args);

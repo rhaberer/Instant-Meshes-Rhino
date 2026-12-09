@@ -17,6 +17,10 @@ public enum FaceMode
 
 public sealed record RemeshOptions
 {
+    public const int DefaultWorkerLimit = 4;
+    public int WorkerLimit { get; init; } = DefaultWorkerLimit;
+    internal int Workers => Math.Min(WorkerLimit, Environment.ProcessorCount);
+
     public DensityMode Density { get; init; }
     public double Target { get; init; }
     public FaceMode Faces { get; init; }

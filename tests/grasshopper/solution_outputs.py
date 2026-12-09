@@ -20,7 +20,7 @@ def cases(report):
     from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
     from Grasshopper.Kernel.Data import GH_Path
     from Grasshopper.Kernel.Parameters import Param_Mesh
-    from Grasshopper.Kernel.Types import GH_Integer, GH_Mesh
+    from Grasshopper.Kernel.Types import GH_Integer, GH_Mesh, GH_String
 
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     plugin = Assembly.LoadFile(os.path.join(
@@ -49,7 +49,15 @@ def cases(report):
                 doc.Enabled = True
 
                 density = solver.Params.Input[density_index]
+                def set_workers(count):
+                    parameter = solver.Params.Input[13 if name == "TypedRemeshComponent" else 2]
+                    parameter.PersistentData.Clear()
+                    value = GH_Integer(count) if name == "TypedRemeshComponent" else GH_String("-t " + str(count))
+                    parameter.SetPersistentData(value)
+
+                set_workers(1)
                 counts = []
+                checksums = {}
                 for target in [500, 1200, 1200]:
                     density.PersistentData.Clear()
                     density.SetPersistentData(GH_Integer(target))
@@ -71,11 +79,13 @@ def cases(report):
                     assert mesh.Faces.Count == single_value(solver.Params.Output[2])
                     assert single_value(solver.Params.Output[3]).startswith("Complete")
                     counts.append(mesh.Faces.Count)
+                    checksums[target] = mesh.DataCRC(0)
                 assert counts[0] != counts[1] and counts[1] == counts[2]
                 # On the canvas, change the target again while the first worker is pending.
                 report(name + " passed detached document checks")
                 Instances.DocumentServer.AddDocument(doc)
                 canvas.Document = doc
+                set_workers(4)
                 for target in [700, 500]:
                     density.PersistentData.Clear()
                     density.SetPersistentData(GH_Integer(target))
@@ -92,6 +102,7 @@ def cases(report):
                     yield
                 mesh = single_value(downstream)
                 assert mesh.IsValid and mesh.Faces.Count == counts[0]
+                assert mesh.DataCRC(0) == checksums[500]
                 assert single_value(solver.Params.Output[1]) == mesh.Vertices.Count
                 assert single_value(solver.Params.Output[2]) == mesh.Faces.Count
                 assert single_value(solver.Params.Output[3]).startswith("Complete")
@@ -108,7 +119,10 @@ def cases(report):
                 while solver.Message.startswith("Remeshing") or not list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Error)):
                     assert time.time() < deadline, name + " did not report the failed iteration"
                     yield
-                assert [item.Value.Faces.Count for item in downstream.VolatileData.AllData(True)] == [counts[1], counts[0]]
+                meshes = [item.Value for item in downstream.VolatileData.AllData(True)]
+                assert [mesh.Faces.Count for mesh in meshes] == [counts[1], counts[0]]
+                assert [mesh.DataCRC(0) for mesh in meshes] == [checksums[1200], checksums[500]]
+                report(name + " preserved both serial mesh checksums in a four-worker batch")
                 statuses = [item.Value for item in solver.Params.Output[3].VolatileData.AllData(True)]
                 assert len(statuses) == 3 and "positive" in statuses[1]
                 assert statuses[0].startswith("Complete") and statuses[2].startswith("Complete")

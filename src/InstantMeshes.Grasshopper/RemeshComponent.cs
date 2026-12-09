@@ -39,7 +39,7 @@ public sealed class RemeshComponent : RemeshComponentBase
           <dt><code>-c</code>, <code>--crease</code></dt><dd>Detect mesh creases by dihedral angle. Enter 0–180 degrees. Negative values down to -1 disable detection. Default -1.</dd>
           <dt><code>-S</code>, <code>--smooth</code></dt><dd>Number of smoothing passes. Mesh inputs also reproject to the input surface. Default 2. Use 0 to skip.</dd>
           <dt><code>-k</code>, <code>--knn</code></dt><dd>Positive maximum neighbor count per point-cloud sample. Default 10.</dd>
-          <dt><code>-t</code>, <code>--threads</code></dt><dd>Accepts a positive worker count. The managed solver uses one worker and warns if you request more.</dd>
+          <dt><code>-t</code>, <code>--threads</code></dt><dd>Sets the worker limit shared by the batch and each solve. Default 4.</dd>
           <dt><code>-d</code>, <code>--deterministic</code></dt><dd>Accepted for compatibility. The managed solver always runs deterministically.</dd>
           <dt><code>--stable-topology</code>, <code>--ordinary</code></dt><dd>Select stable arithmetic (default) or ordinary arithmetic. If both are present, the last flag wins.</dd>
         </dl>

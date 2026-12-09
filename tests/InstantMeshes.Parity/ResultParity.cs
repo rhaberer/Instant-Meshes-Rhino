@@ -12,6 +12,7 @@ internal static class ResultParity
         string input = args[1], reference = args[2];
         RemeshOptions options = new()
         {
+            WorkerLimit = 1, // The native release comparison uses one worker.
             Density = DensityMode.Vertices,
             Target = int.Parse(args[3], CultureInfo.InvariantCulture),
             OrientationSymmetry = int.Parse(args[4], CultureInfo.InvariantCulture),

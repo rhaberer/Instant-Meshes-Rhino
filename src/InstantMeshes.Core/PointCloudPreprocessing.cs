@@ -41,7 +41,6 @@ internal static class PointCloudPreprocessing
         var neighbors = new int[positions.Length][];
         var sets = new DisjointSets(positions.Length);
         int neighborLimit = Math.Min(options.PointNeighbors, positions.Length - 1);
-        var candidates = new PointCandidate[neighborLimit + 1];
         if (useDiskBounds)
         {
             index.Refit(normals, diskRadius);
@@ -116,14 +115,16 @@ internal static class PointCloudPreprocessing
 
         bool QueryNeighbors(float radius)
         {
-            bool found = false;
-            for (int i = 0; i < positions.Length; i++)
+            SolverParallel.ForRanges(positions.Length, options.Workers, token, (start, end) =>
             {
-                CheckCancellation(i, token);
-                neighbors[i] = index.OrientedNeighbors(positions[i], normals, normals[i], radius * 3, candidates);
-                found |= neighbors[i].Length != 0;
-            }
-            return found;
+                var candidates = new PointCandidate[neighborLimit + 1];
+                for (int i = start; i < end; i++)
+                {
+                    CheckCancellation(i, token);
+                    neighbors[i] = index.OrientedNeighbors(positions[i], normals, normals[i], radius * 3, candidates);
+                }
+            });
+            return Array.Exists(neighbors, row => row.Length > 0);
         }
     }
 

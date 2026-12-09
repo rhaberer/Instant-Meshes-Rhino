@@ -1,0 +1,718 @@
+{
+  "runtime": ".NET 10.0.9",
+  "platform": "27.2.1 arm64",
+  "logicalCpus": 10,
+  "configuration": "Release, net8.0, runtime roll-forward, tiered compilation disabled",
+  "method": "Two warmup pairs and four measured pairs per input in a single process, alternating 1/4 and 4/1 order. Timed from solver entry to return including batch scheduling, excluding file I/O, host conversion and hashing. Medians in milliseconds.",
+  "parity": "All warm and measured solves checked against the first single-worker geometry. Its SHA-256 also matched a separately compiled pre-threading snapshot including curve guides. Hash covers face arity, packed positions, vertex normals, ordered face indices and face normals in that order.",
+  "measuredOn": "2026-12-08",
+  "baselineRevision": "165b90108fa49d9ca75e8af8f701ed1dcb1ccac3",
+  "sourceFingerprintMethod": "SHA-256 of sorted core .cs basenames (UTF-8), each followed by a NUL and its binary SHA-256 digest.",
+  "baselineCoreIncludingGuideEdits": "e2522592a4fdb477248ddc2b13fb58af80d7f396639c7a4152d9793670ed9cc9",
+  "measuredCore": "0681f84eeaebe834d968e0728183d066a139524f7df07d4a817c4c6055a01e11",
+  "cases": [
+    {
+      "input": "torus-dense.obj",
+      "vertices": 34560,
+      "triangles": 69120,
+      "target": 2000,
+      "arithmetic": "stable",
+      "scenario": "quads",
+      "hashes": [
+        "44DCD5F146AC52A584F47F5C1C14B5AA5ED684DC5D4D4D3BE9ECB84D2792C28C"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 1134.986
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 682.0378
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 718.4699
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 1241.222
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 1151.1342
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 710.8649
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 726.3965
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 1153.0795
+        }
+      ],
+      "inputSha256": "ee66f4c97cc214a4cbd7377ad1847ff0217ba0fc1883024f4eef99089f2b424e",
+      "medianMilliseconds": {
+        "1": 1152.11,
+        "4": 714.67
+      }
+    },
+    {
+      "input": "torus-dense.obj",
+      "vertices": 34560,
+      "triangles": 69120,
+      "target": 2000,
+      "arithmetic": "stable",
+      "scenario": "guides",
+      "hashes": [
+        "02EB04189CC48C8FF7E6B9600DF823323053638BDB62110D13AA5A416499DE88"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 996.8392
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 521.3152
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 584.424
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 1065.2778
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 888.6574
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 459.5669
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 572.5415
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 1763.0412
+        }
+      ],
+      "inputSha256": "ee66f4c97cc214a4cbd7377ad1847ff0217ba0fc1883024f4eef99089f2b424e",
+      "medianMilliseconds": {
+        "1": 1031.06,
+        "4": 546.93
+      }
+    },
+    {
+      "input": "torus.obj",
+      "vertices": 960,
+      "triangles": 1920,
+      "target": 240,
+      "arithmetic": "stable",
+      "scenario": "quads",
+      "hashes": [
+        "C528418A31E2D8B8D4B2DF081B7A8238A92BFDB2A8FDDBB4C712F7782AB41BA1"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 71.2492
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 68.512
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 69.4593
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 63.0244
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 62.2335
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 65.3516
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 81.0857
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 86.4344
+        }
+      ],
+      "inputSha256": "2c53b3d38b910d489af3073bcb5f463355b560d955a75a8f8eb51fc262ff4d5a",
+      "medianMilliseconds": {
+        "1": 67.14,
+        "4": 68.99
+      }
+    },
+    {
+      "input": "torus.obj",
+      "vertices": 960,
+      "triangles": 1920,
+      "target": 200,
+      "arithmetic": "stable",
+      "scenario": "batch",
+      "hashes": [
+        "6CE2F2F0D28ECC627B88AFCFB3610B2E08F5549E1CD6BB923A52E4FFAD10E7F1",
+        "E4B776DDF46C4A5B779836B131530AC1C0264C532AEE2BEFF28CFB4F8D230615",
+        "C3D8CB99090CEBC52A68AD65374B79E57C2B52EA3A32CE7925C1C2D0D51C8538",
+        "AFFA0E455C991160C884E358A47DEB960BE71F33DD950A332157BD16A7598D9E",
+        "C528418A31E2D8B8D4B2DF081B7A8238A92BFDB2A8FDDBB4C712F7782AB41BA1",
+        "5641FF25268553B3414D390595729FD7E51EC73E90DB215313A869ECEC71EEEA",
+        "082455E23C139675DC00B06D56B630A1C30F73F50DF5CFFCD51F51EFEFD93ADC",
+        "16B2B9D3A94F1E7CDB47943F9CA16CFBD97A6463FB18D5D045C26C2BF89D7251"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 936.463
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 219.4615
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 200.4068
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 871.0121
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 938.754
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 220.1782
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 225.1567
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 815.2178
+        }
+      ],
+      "inputSha256": "2c53b3d38b910d489af3073bcb5f463355b560d955a75a8f8eb51fc262ff4d5a",
+      "medianMilliseconds": {
+        "1": 903.74,
+        "4": 219.82
+      }
+    },
+    {
+      "input": "large-torus.obj",
+      "vertices": 188640,
+      "triangles": 377280,
+      "target": 1000,
+      "arithmetic": "ordinary",
+      "scenario": "quads",
+      "hashes": [
+        "A8ECB7BC4112103C1D7B2DBB77FBCF0758B7304BF0B12AC9D325926E02DF6FF4"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 4971.7734
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 2361.1502
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 2138.211
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 3214.9049
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 3096.5262
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 2413.0135
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 1921.7039
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 3149.8385
+        }
+      ],
+      "inputSha256": "abd58600eb4cd2d1f87a2e454cd05a87394cd1a63955695b1aee607c61fba4ad",
+      "medianMilliseconds": {
+        "1": 3182.37,
+        "4": 2249.68
+      }
+    },
+    {
+      "input": "stanford-armadillo.obj",
+      "vertices": 172974,
+      "triangles": 345944,
+      "target": 7000,
+      "arithmetic": "stable",
+      "scenario": "quads",
+      "hashes": [
+        "EFE74A2E0EEF4CC80A4396341F0FE03248245C70D3E9154B2B67332AC4659098"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 8359.0056
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 5014.9083
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 4654.0131
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 7585.4862
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 5301.5258
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 3783.0121
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 4269.3256
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 6569.8125
+        }
+      ],
+      "inputSha256": "475f02e4adbcafb3ff3501c21b9db00957a2fb67cf1ddfb1380fc77291da445b",
+      "medianMilliseconds": {
+        "1": 7077.65,
+        "4": 4461.67
+      }
+    },
+    {
+      "input": "point-torus.obj",
+      "vertices": 10368,
+      "triangles": 0,
+      "target": 1600,
+      "arithmetic": "stable",
+      "scenario": "points",
+      "hashes": [
+        "7F85D3F08A8344AE7353D70BC72C06028B7D36F02907B63E932CBF147B8BB4E4"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 360.7765
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 248.18
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 248.2659
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 362.5316
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 370.4617
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 312.0362
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 376.936
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 644.4654
+        }
+      ],
+      "inputSha256": "ee4850355d8e70a6f8f9bb09e84c96c1b98475183c100d5fc4914fd1036ae5a6",
+      "medianMilliseconds": {
+        "1": 366.5,
+        "4": 280.15
+      }
+    },
+    {
+      "input": "angle-bracket.obj",
+      "vertices": 468,
+      "triangles": 932,
+      "target": 240,
+      "arithmetic": "ordinary",
+      "scenario": "crease",
+      "hashes": [
+        "3D3911E6C091039CE706B1A12A3A47DBF88AAB8597858B750D3B7C3D7742DBBA"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 79.4726
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 82.1251
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 83.718
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 78.0224
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 81.44
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 74.0579
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 74.1935
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 79.4069
+        }
+      ],
+      "inputSha256": "dc647d8e69d483952c746fdf8fe940fe09c26d28e8a4ef2cf97e0cf025bb0fe7",
+      "medianMilliseconds": {
+        "1": 79.44,
+        "4": 78.16
+      }
+    },
+    {
+      "input": "nearby-sheets.obj",
+      "vertices": 1102,
+      "triangles": 2016,
+      "target": 220,
+      "arithmetic": "stable",
+      "scenario": "boundaries",
+      "hashes": [
+        "48D1A303D33943DBCAEA6B30C9368BA462B338BA07C1CF8F3DD3E6E97A36220F"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 94.7864
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 100.7133
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 98.0775
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 97.5094
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 95.8565
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 93.9905
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 99.9016
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 98.0106
+        }
+      ],
+      "inputSha256": "d1501d0e0306d72791fa53b201c59e76fc61f94e4bdb51cb69b524f681b1891e",
+      "medianMilliseconds": {
+        "1": 96.68,
+        "4": 98.99
+      }
+    },
+    {
+      "input": "torus-dense.obj",
+      "vertices": 34560,
+      "triangles": 69120,
+      "target": 2000,
+      "arithmetic": "ordinary",
+      "scenario": "triangles",
+      "hashes": [
+        "B53F207A2139BAA45B680B9DAC64A1AD3FC1607206B2B0A4CEB8E35E642C97B2"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 585.5685
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 287.7434
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 332.8252
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 629.9955
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 581.5166
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 305.7289
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 365.4934
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 762.9787
+        }
+      ],
+      "inputSha256": "ee66f4c97cc214a4cbd7377ad1847ff0217ba0fc1883024f4eef99089f2b424e",
+      "medianMilliseconds": {
+        "1": 607.78,
+        "4": 319.28
+      }
+    },
+    {
+      "input": "stanford-bunny.obj",
+      "vertices": 35947,
+      "triangles": 69451,
+      "target": 2500,
+      "arithmetic": "stable",
+      "scenario": "quads",
+      "hashes": [
+        "52FA6D2BDB51E7C7693BD0CA62EEEEB091207523D18AE3AEA6DAB7B5FE2759E4"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 1079.7758
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 814.233
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 850.7731
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 1458.7803
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 1286.1249
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 809.2922
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 891.5056
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 1506.7987
+        }
+      ],
+      "inputSha256": "205b80d216a4c4fd0a7e9a313e1ac37af0df0df068f1291cb969d4028136075c",
+      "medianMilliseconds": {
+        "1": 1372.45,
+        "4": 832.5
+      }
+    },
+    {
+      "input": "torus-dense.obj",
+      "vertices": 34560,
+      "triangles": 69120,
+      "target": 2000,
+      "arithmetic": "ordinary",
+      "scenario": "guides",
+      "hashes": [
+        "96E0F1724DF1319AC6790B776D86698683848E2D306822A4BCABD3EFA9E42387"
+      ],
+      "samples": [
+        {
+          "round": 0,
+          "workers": 1,
+          "milliseconds": 1114.8317
+        },
+        {
+          "round": 0,
+          "workers": 4,
+          "milliseconds": 527.8021
+        },
+        {
+          "round": 1,
+          "workers": 4,
+          "milliseconds": 699.0561
+        },
+        {
+          "round": 1,
+          "workers": 1,
+          "milliseconds": 895.0223
+        },
+        {
+          "round": 2,
+          "workers": 1,
+          "milliseconds": 1063.6926
+        },
+        {
+          "round": 2,
+          "workers": 4,
+          "milliseconds": 788.4403
+        },
+        {
+          "round": 3,
+          "workers": 4,
+          "milliseconds": 505.2329
+        },
+        {
+          "round": 3,
+          "workers": 1,
+          "milliseconds": 1035.9597
+        }
+      ],
+      "inputSha256": "ee66f4c97cc214a4cbd7377ad1847ff0217ba0fc1883024f4eef99089f2b424e",
+      "medianMilliseconds": {
+        "1": 1049.83,
+        "4": 613.43
+      }
+    }
+  ]
+}
