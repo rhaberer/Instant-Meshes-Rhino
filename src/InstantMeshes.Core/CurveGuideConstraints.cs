@@ -112,20 +112,29 @@ internal static class CurveGuideConstraints
         }
         tangent /= length;
 
+        Vector3 direction = tangent;
         float previousWeight = constraint.OrientationWeight;
         if (previousWeight > 0)
         {
             (Vector3 a, Vector3 b) = Orient(constraint.Direction, normal, tangent, normal, symmetry, true);
-            tangent = Unit(a * previousWeight + b * weight);
+            direction = Unit(a * previousWeight + b * weight);
         }
         Vector3 origin = constraint.Origin;
         float positionWeight = constraint.PositionWeight;
+        Vector3? edgePathTangent = constraint.EdgePathTangent;
         if (edgePath)
         {
+            edgePathTangent = edgePathTangent is Vector3 previous
+                ? Unit(BlendTangents(previous, positionWeight, tangent, weight))
+                : tangent;
             positionWeight += weight;
             origin += (point - origin) * (weight / positionWeight);
         }
-        constraint = new(tangent, origin, previousWeight + weight, positionWeight);
+        constraint = new(direction, origin, previousWeight + weight, positionWeight, edgePathTangent);
         return true;
     }
+
+    // Reversing a curve preserves its tangent line. Rotating it to another field axis does not.
+    internal static Vector3 BlendTangents(Vector3 first, float firstWeight, Vector3 second, float secondWeight) =>
+        first * firstWeight + second * MathF.CopySign(secondWeight, Dot(first, second));
 }

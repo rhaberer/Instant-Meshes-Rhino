@@ -13,7 +13,11 @@ internal enum FieldKind
     Position
 }
 
-internal readonly record struct FieldConstraint(Vector3 Direction, Vector3 Origin, float OrientationWeight, float PositionWeight);
+internal readonly record struct FieldConstraint(Vector3 Direction, Vector3 Origin, float OrientationWeight,
+    float PositionWeight, Vector3? EdgePathTangent = null)
+{
+    public Vector3 PositionDirection => EdgePathTangent ?? Direction;
+}
 
 internal static class FieldSolver
 {
@@ -240,7 +244,8 @@ internal static class FieldSolver
                 {
                     FieldConstraint constraint = constraints[i];
                     Vector3 d = constraint.Origin - sum;
-                    d -= constraint.Direction * Dot(constraint.Direction, d);
+                    Vector3 tangent = constraint.PositionDirection;
+                    d -= tangent * Dot(tangent, d);
                     sum += d * constraint.PositionWeight;
                     sum -= n * Dot(n, sum - p);
                 }
@@ -322,14 +327,20 @@ internal static class FieldSolver
 
                 float positionWeight = MathF.Max(first.PositionWeight, second.PositionWeight);
                 Vector3 o = first.PositionWeight > 0 ? first.Origin : second.Origin;
+                Vector3? edgePathTangent = first.EdgePathTangent ?? second.EdgePathTangent;
                 if (first.PositionWeight > 0 && second.PositionWeight > 0)
                 {
                     (Vector3 oa, Vector3 ob) = MatchExtrinsicPositions(
-                        new(fine.Positions[a], fine.Normals[a], first.Direction, first.Origin),
-                        new(fine.Positions[b], fine.Normals[b], second.Direction, second.Origin),
+                        new(fine.Positions[a], fine.Normals[a], first.PositionDirection, first.Origin),
+                        new(fine.Positions[b], fine.Normals[b], second.PositionDirection, second.Origin),
                         scale, inverse, triangular, stable);
                     o = (oa * first.PositionWeight + ob * second.PositionWeight) /
                         (first.PositionWeight + second.PositionWeight);
+                    if (edgePathTangent.HasValue)
+                    {
+                        edgePathTangent = CurveGuideConstraints.BlendTangents(first.PositionDirection, first.PositionWeight,
+                            second.PositionDirection, second.PositionWeight);
+                    }
                 }
 
                 Vector3 n = coarse.Normals[i];
@@ -347,7 +358,11 @@ internal static class FieldSolver
                     o -= n * Dot(n, q - coarse.Positions[i]);
                 }
 
-                next[i] = new(q, o, orientationWeight, positionWeight);
+                if (edgePathTangent is Vector3 tangent)
+                {
+                    edgePathTangent = Unit(tangent - n * Dot(n, tangent));
+                }
+                next[i] = new(q, o, orientationWeight, positionWeight, edgePathTangent);
             }
         }
         return all;

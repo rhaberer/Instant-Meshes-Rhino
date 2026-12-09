@@ -87,6 +87,7 @@ internal static class Smoke
         Expect<ArgumentOutOfRangeException>(() => Remesher.RemeshTriangles(grid, faces,
             new RemeshOptions { WorkerLimit = 0 }));
         VerifyBatchWorkers();
+        VerifyCrossingGuides();
         VerifyCanonicalVectors();
         VerifyCornerTies();
         VerifyRadiusReduction();
@@ -110,6 +111,44 @@ internal static class Smoke
         Expect<OverflowException>(() => Preprocessing.FixedUnits(float.MaxValue));
         Console.WriteLine("Density, cancellation, disconnected input, fixed arithmetic, zero-area scores and invalid-input checks passed.");
         return 0;
+    }
+
+    private static void VerifyCrossingGuides()
+    {
+        const float x = 9.35f, y = 10.1f;
+        Vector3[] plane = [Vector3.Zero, new(20, 0, 0), new(0, 20, 0), new(20, 20, 0)];
+        var orientation = new CurveGuide([new(x, 3, 0), new(x, 17, 0)], false);
+        var path = new CurveGuide([new(x - 0.4f, y, 0), new(x + 0.4f, y, 0)], true);
+        var options = new RemeshOptions
+        {
+            Density = DensityMode.EdgeLength,
+            Target = 1.8,
+            Faces = FaceMode.QuadDominant,
+            SmoothingPasses = 0
+        };
+        RemeshResult mesh = Remesher.RemeshTriangles(plane, [0, 1, 2, 2, 1, 3],
+            new CurveGuideSet([orientation, path], 1f), options, default);
+
+        // A mostly horizontal output edge should pass within a tenth of the target length at the crossing.
+        for (int face = 0; face < mesh.Indices.Length; face += mesh.FaceArity)
+        {
+            for (int corner = 0; corner < mesh.FaceArity; corner++)
+            {
+                Vector3 a = mesh.Positions[mesh.Indices[face + corner]];
+                Vector3 b = mesh.Positions[mesh.Indices[face + (corner + 1) % mesh.FaceArity]];
+                Vector3 delta = b - a;
+                if (delta.X == 0 || MathF.Abs(delta.X) < 3 * MathF.Abs(delta.Y))
+                {
+                    continue;
+                }
+                float t = (x - a.X) / delta.X;
+                if (t is >= 0 and <= 1 && MathF.Abs(a.Y + t * delta.Y - y) < options.Target / 10)
+                {
+                    return;
+                }
+            }
+        }
+        throw new InvalidDataException("A perpendicular orientation guide displaced the horizontal edge path.");
     }
 
     private static void VerifyBatchWorkers()
