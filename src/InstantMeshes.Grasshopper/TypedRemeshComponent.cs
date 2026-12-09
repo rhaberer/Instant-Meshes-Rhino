@@ -71,9 +71,11 @@ public abstract class TypedRemeshComponentBase : RemeshComponentBase
     {
         var strength = new Param_Number
         {
-            Name = "Guide Strength", NickName = "GS",
+            Name = "Guide Strength",
+            NickName = "GS",
             Description = "Influence of the guide curves from 0 (off) to 1 (full). Default 1.",
-            Access = GH_ParamAccess.item, Optional = true
+            Access = GH_ParamAccess.item,
+            Optional = true
         };
         strength.SetPersistentData(new GH_Number(1));
         return

@@ -54,11 +54,15 @@ def main():
                     except subprocess.TimeoutExpired:
                         row[side] = {"error": "Solver exceeded 120 seconds."}
                         continue
+                    except OSError as error:
+                        row[side] = {"error": str(error)}
+                        continue
                     if result.returncode == 0:
                         counts, _, _ = dump(output)
                         row[side] = {"vertices": counts[0], "faces": counts[1], "arity": counts[2]}
                     else:
-                        row[side] = {"error": (result.stderr or result.stdout or f"Exit {result.returncode}").strip().splitlines()[0]}
+                        message = result.stderr.strip() or result.stdout.strip() or f"Exit {result.returncode}"
+                        row[side] = {"error": message.splitlines()[0]}
                 if "vertices" in row["managed"] and "vertices" in row["native"]:
                     n_counts, n_positions, n_indices = dump(native)
                     m_counts, m_positions, m_indices = dump(managed)
@@ -70,7 +74,8 @@ def main():
                 results[label] = row
                 print(label, json.dumps(row), flush=True)
     (OUT / "fixture-smoke.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    return 1 if any("error" in row[side] for row in results.values() for side in ("native", "managed")) else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

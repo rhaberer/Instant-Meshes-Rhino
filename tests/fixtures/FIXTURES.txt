@@ -51,8 +51,9 @@ Reproduce the stable topology smoke comparison
     3. dotnet build check/managed -c Release
     4. python3 check/run.py --native /tmp/im-fixture-native --generated-only
 
-The runner writes check/results/fixture-smoke.json. Failed connectivity checks
-are recorded as false so the remaining cases still run. docs/STATUS.md links to the
+The runner finishes all cases and writes check/results/fixture-smoke.json. It
+exits with status 1 if either solver fails to start, exits with an error, or
+times out. Connectivity mismatches are recorded as false. docs/STATUS.md links to the
 historical candidate reports. docs/PERFORMANCE.md records the release timing methods,
 results, and reproduction steps at the project root.
 
