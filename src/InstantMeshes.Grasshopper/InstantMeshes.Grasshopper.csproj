@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetExt>.gha</TargetExt>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources/ComponentIcon.png" LogicalName="InstantMeshes.Grasshopper.ComponentIcon.png" />

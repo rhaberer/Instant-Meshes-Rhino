@@ -1,5 +1,20 @@
 # Remeshing performance
 
+## Grasshopper mesh validation
+
+The worker owns a snapshot of the input. When a result is ready, the component checks the live mesh against that snapshot under a read-only Rhino mesh lock. A match lets the component reuse the vertex and triangle arrays. It reads options and guides again on each pass. Changed meshes, unavailable buffers and point clouds use the regular snapshot path.
+
+These are median validation times for unchanged double-precision plane grids in Rhino 8 on macOS. The Release assembly ran five warm-up pairs and 15 measured pairs per grid, alternating order. Each measurement includes the final geometry equality check. Allocations cover the managed solution thread during validation.
+
+| Input | Rebuild and compare | Direct comparison | Managed allocation, rebuild → direct |
+| --- | ---: | ---: | ---: |
+| 40,000 quads | 1.74 ms | 0.17 ms | 2.89 MB → 32 B |
+| 250,000 quads | 10.88 ms | 0.82 ms | 18.01 MB → 32 B |
+| 1,000,000 quads | 25.44 ms | 3.08 ms | 72.02 MB → 32 B |
+| 2,000,000 triangles | 29.69 ms | 3.21 ms | 60.02 MB → 32 B |
+
+Full four-worker solves at 500 and 1,200 target vertices reproduced the earlier output mesh checksums on both the 250,000-quad and 1,000,000-quad grids. The million-quad solves took about five seconds each. The main savings are in UI-thread work and temporary allocations during publication.
+
 ## Worker scaling
 
 The current managed solver defaults to four workers. These are median wall times on a 10-logical-processor Apple Silicon Mac with .NET 10.0.9, using the Release build targeting .NET 8. Each case ran two warm-up pairs followed by four measured pairs, alternating which worker count ran first. Tiered compilation was disabled. Times cover the entire core solve, including preprocessing, fields, extraction, smoothing, and curve constraints where applicable. The batch also includes the Grasshopper batch scheduler. File parsing, Rhino geometry conversion, and Grasshopper publication are outside the timed interval. [Raw samples, fixture hashes and output hashes](../benchmarks/worker-scaling.json)

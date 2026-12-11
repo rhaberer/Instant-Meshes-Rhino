@@ -170,16 +170,16 @@ public abstract class RemeshComponentBase : GH_Component
         try
         {
             var timer = Stopwatch.StartNew();
+            int index = data.Iteration;
             GeometrySnapshot snapshot = geometry.ScriptVariable() switch
             {
-                Mesh mesh => MeshAdapter.Snapshot(mesh),
+                Mesh mesh => SnapshotMesh(mesh, index),
                 PointCloud cloud => MeshAdapter.Snapshot(cloud),
                 _ => throw new ArgumentException("Connect a mesh or an oriented point cloud.")
             };
             RemeshOptions options = ReadOptions(data);
             snapshot = ReadGuides(data, snapshot);
             var input = new RemeshInput(snapshot, options, timer.Elapsed);
-            int index = data.Iteration;
             bool cached = false;
             RemeshOutcome outcome;
             if (TakeMatching(finished, index, input, out var completed))
@@ -241,6 +241,12 @@ public abstract class RemeshComponentBase : GH_Component
             AddRuntimeMessage(GH_RuntimeMessageLevel.Error, ex.Message);
             data.SetData(3, ex.Message);
         }
+    }
+
+    private GeometrySnapshot SnapshotMesh(Mesh mesh, int index)
+    {
+        var saved = finished.GetValueOrDefault(index) ?? previousResults.GetValueOrDefault(index);
+        return MeshAdapter.Snapshot(mesh, saved?.Input.Geometry);
     }
 
     private static bool TakeMatching(Dictionary<int, RemeshOutcome> results, int index, RemeshInput input,

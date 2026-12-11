@@ -4,7 +4,7 @@ using Rhino.Geometry;
 
 namespace InstantMeshes.RhinoGeometry;
 
-public sealed class GeometrySnapshot
+public sealed partial class GeometrySnapshot
 {
     // Owned arrays detach the background solve from mutable Rhino geometry.
     private readonly Vector3[] positions;
@@ -52,7 +52,9 @@ public sealed class GeometrySnapshot
 
 public static class MeshAdapter
 {
-    public static GeometrySnapshot Snapshot(Mesh source)
+    public static GeometrySnapshot Snapshot(Mesh source) => Snapshot(source, null);
+
+    internal static GeometrySnapshot Snapshot(Mesh source, GeometrySnapshot? previous)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (source.Vertices.Count == 0 || source.Faces.Count == 0)
@@ -62,6 +64,11 @@ public static class MeshAdapter
 
         // Shift before converting to float so large world coordinates retain local detail.
         Point3d origin = source.Vertices.Point3dAt(0);
+        return GeometrySnapshot.ReadMesh(source, origin, previous) ?? SnapshotFromCollections(source, origin);
+    }
+
+    private static GeometrySnapshot SnapshotFromCollections(Mesh source, Point3d origin)
+    {
         var positions = new Vector3[source.Vertices.Count];
         for (int i = 0; i < positions.Length; i++)
         {
@@ -117,7 +124,7 @@ public static class MeshAdapter
         return new(positions, normals, origin);
     }
 
-    private static Vector3 Local(Point3d point, Point3d origin)
+    internal static Vector3 Local(Point3d point, Point3d origin)
     {
         if (!point.IsValid)
         {

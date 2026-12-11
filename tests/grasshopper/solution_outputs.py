@@ -40,7 +40,7 @@ def cases(report):
                 solver = System.Activator.CreateInstance(
                     plugin.GetType("InstantMeshes.GrasshopperHost." + name, True))
                 source = Param_Mesh()
-                source.SetPersistentData(GH_Mesh(grid))
+                source.SetPersistentData(GH_Mesh(grid.DuplicateMesh()))
                 solver.Params.Input[0].AddSource(source)
                 downstream = Param_Mesh()
                 downstream.AddSource(solver.Params.Output[0])
@@ -201,6 +201,41 @@ def cases(report):
                     assert time.time() < deadline, name + " did not recover after switching documents"
                     yield
                 assert single_value(downstream).Faces.Count == counts[0]
+
+                # Mutate the live source without expiring it. Only the publication check
+                # can detect these changes to an object whose identity and counts are stable.
+                for edit, target in [("vertex", 810), ("face", 820)]:
+                    density.PersistentData.Clear()
+                    density.SetPersistentData(GH_Integer(target))
+                    solver.ExpireSolution(False)
+                    doc.NewSolution(False, GH_SolutionMode.Silent)
+                    assert solver.Message.startswith("Remeshing")
+                    live = single_value(source)
+                    if edit == "vertex":
+                        point = live.Vertices.Point3dAt(1500)
+                        live.Vertices.SetVertex(1500, point.X + 0.125, point.Y, point.Z)
+                    else:
+                        face = live.Faces[450]
+                        live.Faces.SetFace(450, face.B, face.C, face.D, face.A)
+                    # The next solution must reject the obsolete result and start a replacement.
+                    messages = []
+                    def record_solution(sender, args):
+                        messages.append(solver.Message)
+
+                    doc.SolutionEnd += record_solution
+                    try:
+                        deadline = time.time() + 30
+                        while solver.Message.startswith("Remeshing") or not any(downstream.VolatileData.AllData(True)):
+                            assert time.time() < deadline, name + " did not recover from " + edit + " edit"
+                            yield
+                    finally:
+                        doc.SolutionEnd -= record_solution
+                    assert any(message.startswith("Remeshing") for message in messages), edit
+                    assert single_value(downstream).IsValid
+                    solver.ExpireSolution(False)
+                    doc.NewSolution(False, GH_SolutionMode.Silent)
+                    assert "solve 0.0 ms" in single_value(solver.Params.Output[3]), edit
+                report(name + " detected in-place vertex and face edits during remeshing")
             finally:
                 if canvas.Document == doc:
                     canvas.Document = previous_document
@@ -220,7 +255,7 @@ def guide_cases(plugin, root, canvas, previous_document, report):
     from GH_IO.Serialization import GH_Archive
     from Grasshopper import Instances
     from Grasshopper.Kernel import GH_Document, GH_Exposure, GH_RuntimeMessageLevel, GH_SolutionMode
-    from Grasshopper.Kernel.Parameters import Param_Mesh
+    from Grasshopper.Kernel.Parameters import Param_Curve, Param_Mesh
     from Grasshopper.Kernel.Types import GH_Curve, GH_Integer, GH_Mesh, GH_Number
     from Rhino.Geometry import Arc, ArcCurve, LineCurve, Point3d
 
@@ -311,18 +346,37 @@ def guide_cases(plugin, root, canvas, previous_document, report):
         start.Y += 13
         end.Y += 13
         edge_path.PersistentData.Clear()
-        edge_path.SetPersistentData(GH_Curve(LineCurve(start, end)))
+        guide_source = Param_Curve()
+        doc.AddObject(guide_source, False)
+        guide_source.SetPersistentData(GH_Curve(LineCurve(start, end)))
+        edge_path.AddSource(guide_source)
         arc = Arc(Point3d(15, 9, 2), Point3d(50, 22, 2), Point3d(85, 33, 2))
         orientation.SetPersistentData(GH_Curve(ArcCurve(arc)))
         doc.NewSolution(True, GH_SolutionMode.Silent)
         assert solver.Message.startswith("Remeshing"), str(list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Error)))
         assert not any(downstream.VolatileData.AllData(True)), "Published a mesh from the previous guide"
+        # Move only the incoming guide while the mesh snapshot is still reusable.
+        assert single_value(guide_source).Translate(0.0, 9.0, 0.0)
+        start.Y += 9
+        end.Y += 9
         deadline = time.time() + 30
         while not any(downstream.VolatileData.AllData(True)):
             assert time.time() < deadline, "The edited guide did not publish its background result"
             yield
         _, moved_distance = guide_quality(single_value(downstream), start, end)
         assert moved_distance < 0.5
+        strength.PersistentData.Clear()
+        strength.SetPersistentData(GH_Number(0.5))
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        assert solver.Message.startswith("Remeshing")
+        edge_path.RemoveSource(guide_source)
+        orientation.PersistentData.Clear()
+        doc.NewSolution(True, GH_SolutionMode.Silent)
+        deadline = time.time() + 30
+        while not any(downstream.VolatileData.AllData(True)):
+            assert time.time() < deadline, "Removing guides did not publish the unguided mesh"
+            yield
+        assert single_value(downstream).DataCRC(0) == legacy_crc
         report("Both guide modes, guide archive data, and background guide edits passed")
     finally:
         if canvas.Document == doc:
