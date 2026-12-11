@@ -19,7 +19,7 @@ def cases(report):
     from Grasshopper import Instances
     from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
     from Grasshopper.Kernel.Data import GH_Path
-    from Grasshopper.Kernel.Parameters import Param_Mesh
+    from Grasshopper.Kernel.Parameters import Param_Mesh, Param_String
     from Grasshopper.Kernel.Types import GH_Integer, GH_Mesh, GH_String
 
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -44,7 +44,9 @@ def cases(report):
                 solver.Params.Input[0].AddSource(source)
                 downstream = Param_Mesh()
                 downstream.AddSource(solver.Params.Output[0])
-                for obj in [source, solver, downstream]:
+                downstream_status = Param_String()
+                downstream_status.AddSource(solver.Params.Output[3])
+                for obj in [source, solver, downstream, downstream_status]:
                     doc.AddObject(obj, False)
                 doc.Enabled = True
 
@@ -85,19 +87,24 @@ def cases(report):
                 report(name + " passed detached document checks")
                 Instances.DocumentServer.AddDocument(doc)
                 canvas.Document = doc
+                previous_status = single_value(downstream_status)
                 set_workers(4)
-                for target in [700, 500]:
+                for target in [700, 900, 500]:
                     density.PersistentData.Clear()
                     density.SetPersistentData(GH_Integer(target))
-                    doc.NewSolution(True, GH_SolutionMode.Silent)
+                    solver.ExpireSolution(False)
+                    doc.NewSolution(False, GH_SolutionMode.Silent)
                     assert doc.SolutionDepth == 0 and solver.Message.startswith("Remeshing"), name
-                    assert not any(downstream.VolatileData.AllData(True)), name + " published a stale mesh"
+                    assert single_value(downstream).DataCRC(0) == checksums[1200]
+                    assert single_value(downstream_status) == previous_status
                     assert single_value(solver.Params.Output[3]).startswith("Remeshing")
+                    pending_ms = solver.ProcessorTime.TotalMilliseconds
+                    assert pending_ms > 0
                     yield  # Return to the real host event loop with the canvas editable.
 
-                report(name + " returned to the canvas for both targets")
+                report(name + " kept the previous result through successive target changes")
                 deadline = time.time() + 30
-                while not any(downstream.VolatileData.AllData(True)):
+                while not any(downstream.VolatileData.AllData(True)) or single_value(downstream_status) == previous_status:
                     assert time.time() < deadline, name + " did not publish its background result"
                     yield
                 mesh = single_value(downstream)
@@ -105,10 +112,44 @@ def cases(report):
                 assert mesh.DataCRC(0) == checksums[500]
                 assert single_value(solver.Params.Output[1]) == mesh.Vertices.Count
                 assert single_value(solver.Params.Output[2]) == mesh.Faces.Count
-                assert single_value(solver.Params.Output[3]).startswith("Complete")
-                doc.NewSolution(True, GH_SolutionMode.Silent)
+                status = single_value(solver.Params.Output[3])
+                assert status.startswith("Complete")
+                assert single_value(downstream_status) == status
+                solve_ms = float(status.split("solve ")[1].split(" ")[0])
+                elapsed_ms = solver.ProcessorTime.TotalMilliseconds
+                assert elapsed_ms >= max(pending_ms, solve_ms - 0.05), (elapsed_ms, status)
+                yield
+                assert solver.ProcessorTime.TotalMilliseconds == elapsed_ms, "Profiler kept running"
+                report("{0} profiler {1:.1f} ms, solver {2:.1f} ms".format(name, elapsed_ms, solve_ms))
+                cache_timer = System.Diagnostics.Stopwatch.StartNew()
+                solver.ExpireSolution(False)
+                doc.NewSolution(False, GH_SolutionMode.Silent)
+                assert solver.ProcessorTime <= cache_timer.Elapsed, "Cache hit retained old solve time"
+                while not downstream_status.VolatileDataCount or "solve 0.0 ms" not in single_value(downstream_status):
+                    assert time.time() < deadline, name + " did not publish its cached result"
+                    yield
                 assert single_value(downstream).Faces.Count == counts[0]
                 assert "solve 0.0 ms" in single_value(solver.Params.Output[3])
+
+                # Exercise the Escape handler while the previous mesh is still visible.
+                density.PersistentData.Clear()
+                density.SetPersistentData(GH_Integer(850))
+                solver.ExpireSolution(False)
+                doc.NewSolution(False, GH_SolutionMode.Silent)
+                assert solver.Message.startswith("Remeshing")
+                assert single_value(downstream).DataCRC(0) == checksums[500]
+                yield
+                assert solver.Message.startswith("Remeshing")
+                flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                handler = plugin.GetType("InstantMeshes.GrasshopperHost.RemeshComponentBase").GetMethod("OnEscape", flags)
+                handler.Invoke(solver, System.Array[System.Object]([None, System.EventArgs.Empty]))
+                deadline = time.time() + 30
+                while not downstream_status.VolatileDataCount or "cancelled" not in single_value(downstream_status):
+                    assert time.time() < deadline, name + " did not publish cancellation"
+                    yield
+                assert not any(downstream.VolatileData.AllData(True))
+                assert list(solver.RuntimeMessages(GH_RuntimeMessageLevel.Warning))
+                report(name + " deferred downstream updates and published cancellation")
 
                 # Preserve branch matching across a batch containing a solver error.
                 density.PersistentData.Clear()
@@ -130,11 +171,16 @@ def cases(report):
                 # Disconnect the required geometry during a solve, then reconnect and recover.
                 density.PersistentData.Clear()
                 density.SetPersistentData(GH_Integer(750))
-                doc.NewSolution(True, GH_SolutionMode.Silent)
+                solver.ExpireSolution(False)
+                doc.NewSolution(False, GH_SolutionMode.Silent)
                 assert solver.Message.startswith("Remeshing")
+                assert [item.Value.DataCRC(0) for item in downstream.VolatileData.AllData(True)] == [
+                    checksums[1200], checksums[500]]
                 solver.Params.Input[0].RemoveSource(source)
-                doc.NewSolution(True, GH_SolutionMode.Silent)
+                doc.NewSolution(False, GH_SolutionMode.Silent)
                 assert not solver.Message and not any(downstream.VolatileData.AllData(True))
+                yield
+                assert not any(downstream.VolatileData.AllData(True))
                 solver.Params.Input[0].AddSource(source)
                 doc.NewSolution(True, GH_SolutionMode.Silent)
                 deadline = time.time() + 30

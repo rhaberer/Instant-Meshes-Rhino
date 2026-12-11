@@ -27,8 +27,14 @@ public abstract class RemeshComponentBase : GH_Component
     private Dictionary<int, RemeshOutcome> finished = [];
     private Dictionary<int, RemeshInput> queued = [];
     private GH_Document? interactiveDocument;
+    private GH_Document? deferredDocument;
     private RemeshBatch? active;
     private bool publishing;
+    private readonly Stopwatch computationClock = new();
+    private TimeSpan finishedBatchTime;
+    private TimeSpan publishedBatchTime;
+
+    public override TimeSpan ProcessorTime => publishedBatchTime + computationClock.Elapsed;
 
     protected RemeshComponentBase(string name, string nickname, string description)
         : base(name, nickname, description, "Mesh", "IM")
@@ -87,15 +93,70 @@ public abstract class RemeshComponentBase : GH_Component
             GH_ParamAccess.item);
     }
 
+    private GH_Document? InteractiveDocument()
+    {
+        GH_Document? document = OnPingDocument();
+        return !RhinoApp.IsRunningHeadless && !RhinoApp.InvokeRequired &&
+            document is not null && document == Instances.ActiveCanvas?.Document && document.RunningAsCommand() is null
+            ? document : null;
+    }
+
+    protected override void ExpireDownStreamObjects()
+    {
+        if (Locked || finished.Count > 0 || InteractiveDocument() is not { } document)
+        {
+            ClearDeferral();
+            base.ExpireDownStreamObjects();
+            return;
+        }
+
+        // Keep recipients' last results until the replacement batch is ready.
+        // A missing input can skip SolveInstance entirely, so check for that at solution end.
+        if (deferredDocument != document)
+        {
+            ClearDeferral();
+            deferredDocument = document;
+            document.SolutionEnd += OnSolutionEnd;
+        }
+    }
+
+    private void OnSolutionEnd(object? sender, GH_SolutionEventArgs e)
+    {
+        ClearDeferral();
+        if (active is not null || !Params.Output.Any(output => output.Recipients.Count > 0))
+        {
+            return;
+        }
+
+        // Cache hits, invalid inputs and disconnects have no worker to trigger publication.
+        // Expire only recipients, since our output parameters already contain the new data.
+        foreach (var output in Params.Output)
+        {
+            foreach (var recipient in output.Recipients)
+            {
+                recipient.ExpireSolution(false);
+            }
+        }
+        e.Document.ScheduleSolution(1);
+    }
+
+    private void ClearDeferral()
+    {
+        if (deferredDocument is not null)
+        {
+            deferredDocument.SolutionEnd -= OnSolutionEnd;
+            deferredDocument = null;
+        }
+    }
+
     protected override void BeforeSolveInstance()
     {
+        computationClock.Restart();
+        publishedBatchTime = TimeSpan.Zero;
         publishing = finished.Count > 0;
         (previousResults, currentResults) = (currentResults, previousResults);
         currentResults.Clear();
-        GH_Document? document = OnPingDocument();
-        interactiveDocument = !RhinoApp.IsRunningHeadless && !RhinoApp.InvokeRequired &&
-            document is not null && document == Instances.ActiveCanvas?.Document && document.RunningAsCommand() is null
-            ? document : null;
+        interactiveDocument = InteractiveDocument();
     }
 
     protected override void SolveInstance(IGH_DataAccess data)
@@ -123,6 +184,9 @@ public abstract class RemeshComponentBase : GH_Component
             RemeshOutcome outcome;
             if (TakeMatching(finished, index, input, out var completed))
             {
+                // Count the background pass once, even when several iterations ran in parallel.
+                // A slider can preempt publication, so only carry time over for matching results.
+                publishedBatchTime = finishedBatchTime;
                 outcome = completed;
             }
             else if (TakeMatching(previousResults, index, input, out var previous) && (previous.Error is null || publishing))
@@ -190,29 +254,46 @@ public abstract class RemeshComponentBase : GH_Component
         finished.Clear();
         if (queued.Count == 0 || interactiveDocument is null || interactiveDocument.AbortRequested)
         {
+            computationClock.Stop();
             queued.Clear();
             Message = string.Empty;
             return;
         }
 
-        active = new RemeshBatch(queued);
+        var batch = new RemeshBatch(queued);
+        active = batch;
         queued = [];
         Message = "Remeshing…";
         RhinoApp.EscapeKeyPressed += OnEscape;
         RhinoApp.Idle += OnIdle;
+        _ = batch.Work.ContinueWith(_ =>
+        {
+            if (!RhinoApp.IsClosing)
+            {
+                RhinoApp.InvokeOnUiThread((Action)(() => TryPublish(batch)));
+            }
+        }, TaskScheduler.Default);
     }
 
     private void OnEscape(object? sender, EventArgs e) => active?.Cancel();
 
-    private void OnIdle(object? sender, EventArgs e)
+    // A worker may finish while Grasshopper is still solving. Retry at idle in that case.
+    private void OnIdle(object? sender, EventArgs e) => TryPublish(active);
+
+    private void TryPublish(RemeshBatch? batch)
     {
+        // A queued notification may arrive after an input edit or after idle already published.
+        if (batch is null || batch != active)
+        {
+            return;
+        }
         var document = interactiveDocument;
         if (document is null || OnPingDocument() != document || RhinoApp.IsClosing || Locked)
         {
             StopWorker();
             return;
         }
-        if (active is not { Work.IsCompleted: true } batch || document.SolutionDepth != 0)
+        if (!batch.Work.IsCompleted || document.SolutionDepth != 0)
         {
             return;
         }
@@ -228,6 +309,7 @@ public abstract class RemeshComponentBase : GH_Component
             finished = batch.Inputs.ToDictionary(pair => pair.Key, pair => new RemeshOutcome(pair.Value, null, error));
         }
         StopWorker();
+        finishedBatchTime = ProcessorTime;
 
         // Expire before scheduling. If a slider preempts the schedule, its solution also collects the results.
         ExpireSolution(false);
@@ -238,6 +320,8 @@ public abstract class RemeshComponentBase : GH_Component
     {
         // This also runs when a required input is disconnected and SolveInstance will be skipped.
         StopWorker();
+        computationClock.Reset();
+        publishedBatchTime = TimeSpan.Zero;
         base.ClearData();
     }
 
@@ -249,6 +333,7 @@ public abstract class RemeshComponentBase : GH_Component
         }
         RhinoApp.Idle -= OnIdle;
         RhinoApp.EscapeKeyPressed -= OnEscape;
+        computationClock.Stop();
         active.Dispose();
         active = null;
         Message = string.Empty;
@@ -256,6 +341,7 @@ public abstract class RemeshComponentBase : GH_Component
 
     private void ResetWork()
     {
+        ClearDeferral();
         StopWorker();
         previousResults.Clear();
         currentResults.Clear();
