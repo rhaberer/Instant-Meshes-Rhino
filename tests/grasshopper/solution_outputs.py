@@ -17,7 +17,7 @@ def cases(report):
     report("Grasshopper editor loaded")
     yield
     from Grasshopper import Instances
-    from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode
+    from Grasshopper.Kernel import GH_Document, GH_RuntimeMessageLevel, GH_SolutionMode, IGH_ActiveObject
     from Grasshopper.Kernel.Data import GH_Path
     from Grasshopper.Kernel.Parameters import Param_Mesh, Param_String
     from Grasshopper.Kernel.Types import GH_Integer, GH_Mesh, GH_String
@@ -29,6 +29,8 @@ def cases(report):
     grid = Mesh.CreateFromPlane(Plane.WorldXY, Interval(0, 100), Interval(0, 100), 200, 200)
 
     canvas = Instances.ActiveCanvas
+    # The profiler widget and document total both read the interface property.
+    processor_time = clr.GetClrType(IGH_ActiveObject).GetProperty("ProcessorTime")
     previous_document = canvas.Document
     enabled = GH_Document.EnableSolutions
     GH_Document.EnableSolutions = True
@@ -89,6 +91,12 @@ def cases(report):
                 canvas.Document = doc
                 previous_status = single_value(downstream_status)
                 set_workers(4)
+                starts = []
+
+                def record_start(sender, args):
+                    starts.append(processor_time.GetValue(solver, None).TotalMilliseconds)
+
+                doc.SolutionStart += record_start
                 for target in [700, 900, 500]:
                     density.PersistentData.Clear()
                     density.SetPersistentData(GH_Integer(target))
@@ -116,7 +124,10 @@ def cases(report):
                 assert status.startswith("Complete")
                 assert single_value(downstream_status) == status
                 solve_ms = float(status.split("solve ")[1].split(" ")[0])
-                elapsed_ms = solver.ProcessorTime.TotalMilliseconds
+                doc.SolutionStart -= record_start
+                elapsed_ms = processor_time.GetValue(solver, None).TotalMilliseconds
+                assert starts[-1] >= max(pending_ms, solve_ms - 0.05), ("Publication lost timing", starts, status)
+                assert doc.ObjectSpan.TotalMilliseconds >= elapsed_ms
                 assert elapsed_ms >= max(pending_ms, solve_ms - 0.05), (elapsed_ms, status)
                 yield
                 assert solver.ProcessorTime.TotalMilliseconds == elapsed_ms, "Profiler kept running"
@@ -125,6 +136,7 @@ def cases(report):
                 solver.ExpireSolution(False)
                 doc.NewSolution(False, GH_SolutionMode.Silent)
                 assert solver.ProcessorTime <= cache_timer.Elapsed, "Cache hit retained old solve time"
+                assert solver.Message.startswith("Cached") and "last solve" in solver.Message, solver.Message
                 while not downstream_status.VolatileDataCount or "solve 0.0 ms" not in single_value(downstream_status):
                     assert time.time() < deadline, name + " did not publish its cached result"
                     yield

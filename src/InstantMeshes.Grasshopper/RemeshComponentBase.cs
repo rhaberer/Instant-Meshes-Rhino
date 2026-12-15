@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using Grasshopper;
+using Grasshopper.GUI.Widgets;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
 using InstantMeshes.Core;
@@ -33,6 +34,7 @@ public abstract class RemeshComponentBase : GH_Component
     private readonly Stopwatch computationClock = new();
     private TimeSpan finishedBatchTime;
     private TimeSpan publishedBatchTime;
+    private int cacheHits;
 
     public override TimeSpan ProcessorTime => publishedBatchTime + computationClock.Elapsed;
 
@@ -153,6 +155,7 @@ public abstract class RemeshComponentBase : GH_Component
     {
         computationClock.Restart();
         publishedBatchTime = TimeSpan.Zero;
+        cacheHits = 0;
         publishing = finished.Count > 0;
         (previousResults, currentResults) = (currentResults, previousResults);
         currentResults.Clear();
@@ -226,6 +229,10 @@ public abstract class RemeshComponentBase : GH_Component
             data.SetData(0, output);
             data.SetData(1, result.VertexCount);
             data.SetData(2, result.FaceCount);
+            if (cached)
+            {
+                cacheHits++;
+            }
             data.SetData(3, FormattableString.Invariant(
                 $"Complete · edge length {result.Diagnostics.EdgeLength:G6} · input {inputTime.TotalMilliseconds:F1} ms · solve {solveTime.TotalMilliseconds:F1} ms · output {outputTime.TotalMilliseconds:F1} ms · total {(inputTime + solveTime + outputTime).TotalMilliseconds:F1} ms"));
         }
@@ -262,7 +269,7 @@ public abstract class RemeshComponentBase : GH_Component
         {
             computationClock.Stop();
             queued.Clear();
-            Message = string.Empty;
+            Message = TimingMessage();
             return;
         }
 
@@ -279,6 +286,31 @@ public abstract class RemeshComponentBase : GH_Component
                 RhinoApp.InvokeOnUiThread((Action)(() => TryPublish(batch)));
             }
         }, TaskScheduler.Default);
+    }
+
+    private string TimingMessage()
+    {
+        if (interactiveDocument is null || RunCount < 1 || currentResults.Count != RunCount ||
+            currentResults.Values.Any(outcome => outcome.Error is not null))
+        {
+            return string.Empty;
+        }
+
+        // A recompute can reuse the mesh in less than the profiler's display threshold.
+        // Keep the original solve identifiable without charging its cost to this solution.
+        if (cacheHits == RunCount && RunCount == 1)
+        {
+            var elapsed = currentResults.Values.First().Result!.Diagnostics.Elapsed;
+            return $"Cached · last solve {elapsed.TotalMilliseconds:0.#} ms";
+        }
+
+        bool cached = cacheHits == RunCount;
+        double ms = ProcessorTime.TotalMilliseconds;
+        if (GH_ProfilerWidget.SharedVisible && GH_ProfilerWidget.ShowDuration && ms <= GH_ProfilerWidget.Threshold)
+        {
+            return cached ? $"Cached · {ms:0.0} ms" : $"{ms:0.0} ms";
+        }
+        return cached ? "Cached" : string.Empty;
     }
 
     private void OnEscape(object? sender, EventArgs e) => active?.Cancel();
@@ -319,6 +351,9 @@ public abstract class RemeshComponentBase : GH_Component
 
         // Expire before scheduling. If a slider preempts the schedule, its solution also collects the results.
         ExpireSolution(false);
+        // Grasshopper calls ClearData during expiration. Keep the completed time visible
+        // until BeforeSolveInstance starts validating the results for publication.
+        publishedBatchTime = finishedBatchTime;
         document.ScheduleSolution(1);
     }
 
@@ -326,6 +361,7 @@ public abstract class RemeshComponentBase : GH_Component
     {
         // This also runs when a required input is disconnected and SolveInstance will be skipped.
         StopWorker();
+        Message = string.Empty;
         computationClock.Reset();
         publishedBatchTime = TimeSpan.Zero;
         base.ClearData();

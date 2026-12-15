@@ -14,6 +14,12 @@
 | `-s 0.5 -p 6 -S 0` | Triangles with a target edge length of 0.5 model units and zero smoothing passes. |
 | `-f 2000 -k 16` | About 2,000 faces, with up to 16 neighbors per sample for a point cloud. |
 
+## Check remeshing time
+
+Enable the Grasshopper Profiler in duration mode and change a target to time a fresh solve. The profiler includes the background batch once, even when several meshes run in parallel. For a solve below the profiler's display threshold, the component shows the elapsed time itself.
+
+Recomputing unchanged inputs can reuse a mesh. For a single cached mesh, **Cached · last solve** shows the original solver time. The profiler measures the current cache lookup and output work, and **Status** reports `solve 0.0 ms` because the solver was skipped.
+
 ## Guide the edge flow with contours
 
 In **Instant Meshes (Typed)**, connect a mesh to **Geometry** and curves on or near it to either optional guide input.
